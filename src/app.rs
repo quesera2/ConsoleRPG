@@ -79,7 +79,7 @@ impl App {
                     return;
                 }
                 match pending_events.pop_front() {
-                    Some(BattleEvent::Message(text)) => {
+                    Some(BattleEvent::Message { text, .. }) => {
                         messages.push(text);
                         *last_shown_at = now;
                     }
@@ -196,8 +196,14 @@ impl App {
                 // TODO: ダミーメッセージを入れており、後から戦闘処理に差し替える
                 self.battle_state = BattleState::DisplayMessage {
                     pending_events: VecDeque::from([
-                        BattleEvent::Message("ゆうしゃのこうげき！".to_string()),
-                        BattleEvent::Message("スライムＡに5のダメージを与えた！".to_string()),
+                        BattleEvent::Message {
+                            text: "ゆうしゃのこうげき！".to_string(),
+                            effect: None,
+                        },
+                        BattleEvent::Message {
+                            text: "スライムＡに5のダメージを与えた！".to_string(),
+                            effect: None,
+                        },
                     ]),
                     messages: Vec::new(),
                     last_shown_at: Instant::now(),
@@ -239,9 +245,27 @@ impl App {
     }
 }
 
+enum Target {
+    Player,
+    /// 敵のインデックス
+    Enemy {
+        index: usize,
+    },
+}
+
+enum Effect {
+    /// ダメージ
+    Damage { target: Target, amount: u32 },
+    /// 撃破
+    Defeat { target: Target },
+}
+
 enum BattleEvent {
     /// 戦闘メッセージ
-    Message(String),
+    Message {
+        text: String,
+        effect: Option<Effect>,
+    },
     /// メッセージをクリア
     PageBreak,
 }
@@ -424,7 +448,10 @@ mod tests {
     fn confirm_before_all_messages_shown_is_ignored() {
         let mut app = App {
             battle_state: BattleState::DisplayMessage {
-                pending_events: VecDeque::from([BattleEvent::Message("つぎ".to_string())]),
+                pending_events: VecDeque::from([BattleEvent::Message {
+                    text: "つぎ".to_string(),
+                    effect: None,
+                }]),
                 messages: vec!["メッセージ".to_string()],
                 blink_timer: BlinkTimer::start(),
                 show_next: false,
@@ -471,8 +498,13 @@ mod tests {
 
     #[test]
     fn update_waits_initial_interval_before_first_line() {
-        let (mut app, base) =
-            display_message_app(vec![BattleEvent::Message("1行目".to_string())], vec![]);
+        let (mut app, base) = display_message_app(
+            vec![BattleEvent::Message {
+                text: "1行目".to_string(),
+                effect: None,
+            }],
+            vec![],
+        );
 
         app.update(base + INITIAL_MESSAGE_INTERVAL);
         assert_eq!(shown(&app).0, Vec::<String>::new());
@@ -484,7 +516,10 @@ mod tests {
     #[test]
     fn update_waits_message_interval_after_first_line() {
         let (mut app, base) = display_message_app(
-            vec![BattleEvent::Message("2行目".to_string())],
+            vec![BattleEvent::Message {
+                text: "2行目".to_string(),
+                effect: None,
+            }],
             vec!["1行目"],
         );
 
@@ -512,7 +547,10 @@ mod tests {
         let (mut app, base) = display_message_app(
             vec![
                 BattleEvent::PageBreak,
-                BattleEvent::Message("次のページ".to_string()),
+                BattleEvent::Message {
+                    text: "次のページ".to_string(),
+                    effect: None,
+                },
             ],
             vec!["1行目", "2行目"],
         );
