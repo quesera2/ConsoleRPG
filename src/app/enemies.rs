@@ -15,8 +15,8 @@ const SLIME_ART: &[&str] = &[
 // 種族ごとに共通のデータ
 pub(super) struct EnemyData {
     pub(super) name: &'static str,
-    pub(super) max_hp: i32,
-    pub(super) max_mp: i32,
+    pub(super) max_hp: u32,
+    pub(super) max_mp: u32,
     pub(super) art: EnemyArt,
 }
 
@@ -66,6 +66,7 @@ pub(super) struct Enemy {
     // 同じ種族が複数いるときの識別番号（0ならＡ）。1体だけならNone
     pub(super) suffix: Option<u8>,
     pub(super) vitals: Vitals,
+    pub(super) is_dead: bool,
 }
 
 pub(super) struct EnemyGroup {
@@ -83,6 +84,7 @@ impl Enemy {
                 hp: Pool::full(data.max_hp),
                 mp: Pool::full(data.max_mp),
             },
+            is_dead: false,
         }
     }
 

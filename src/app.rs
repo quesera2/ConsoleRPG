@@ -10,7 +10,6 @@ use enemies::{Enemy, EnemyGroup, EnemyType};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
-use status::{Pool, Vitals};
 use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
@@ -39,13 +38,7 @@ impl Default for App {
             .collect();
 
         Self {
-            player: Player {
-                name: "ゆうしゃ".to_string(),
-                vitals: Vitals {
-                    hp: Pool::full(30),
-                    mp: Pool::full(10),
-                },
-            },
+            player: Player::new("ゆうしゃ".to_string(), 30, 10),
             enemies,
             battle_state: BattleState::CommandSelect {
                 blink_timer: BlinkTimer::start(),
