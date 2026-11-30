@@ -1,3 +1,4 @@
+mod battle;
 mod enemies;
 mod input;
 mod player;
@@ -5,6 +6,7 @@ mod status;
 mod timer;
 mod ui;
 
+use battle::{Effect, Target, apply};
 use crossterm::event;
 use enemies::{Enemy, EnemyGroup, EnemyType};
 use input::{GameInput, Input, SystemInput};
@@ -79,8 +81,11 @@ impl App {
                     return;
                 }
                 match pending_events.pop_front() {
-                    Some(BattleEvent::Message { text, .. }) => {
+                    Some(BattleEvent::Message { text, effect }) => {
                         messages.push(text);
+                        if let Some(effect) = effect {
+                            apply(&mut self.player, &mut self.enemies, &effect);
+                        }
                         *last_shown_at = now;
                     }
                     Some(BattleEvent::PageBreak) => {
@@ -202,7 +207,10 @@ impl App {
                         },
                         BattleEvent::Message {
                             text: "スライムＡに5のダメージを与えた！".to_string(),
-                            effect: None,
+                            effect: Some(Effect::Damage {
+                                target: Target::Enemy { index: 0 },
+                                amount: 5,
+                            }),
                         },
                     ]),
                     messages: Vec::new(),
@@ -243,21 +251,6 @@ impl App {
             | GameInput::Cancel => {}
         }
     }
-}
-
-enum Target {
-    Player,
-    /// 敵のインデックス
-    Enemy {
-        index: usize,
-    },
-}
-
-enum Effect {
-    /// ダメージ
-    Damage { target: Target, amount: u32 },
-    /// 撃破
-    Defeat { target: Target },
 }
 
 enum BattleEvent {
@@ -562,5 +555,37 @@ mod tests {
         // 改ページ後の1行目は、改ページの時刻から1行目用の待ち時間で出る
         app.update(cleared_at + INITIAL_MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0, vec!["次のページ"]);
+    }
+
+    #[test]
+    fn update_applies_effect_when_line_is_shown() {
+        let (mut app, base) = display_message_app(
+            vec![
+                BattleEvent::Message {
+                    text: "ゆうしゃのこうげき！".to_string(),
+                    effect: None,
+                },
+                BattleEvent::Message {
+                    text: "スライムＡに5のダメージを与えた！".to_string(),
+                    effect: Some(Effect::Damage {
+                        target: Target::Enemy { index: 0 },
+                        amount: 5,
+                    }),
+                },
+            ],
+            vec![],
+        );
+        let full_hp = app.enemies[0].vitals.hp.current;
+
+        // 1行目が出た時点では、まだ HP は変わらない
+        let first_shown_at = base + INITIAL_MESSAGE_INTERVAL + ONE_MS;
+        app.update(first_shown_at);
+        assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
+        assert_eq!(app.enemies[0].vitals.hp.current, full_hp);
+
+        // ダメージの行が出た瞬間に HP が減る
+        app.update(first_shown_at + MESSAGE_INTERVAL + ONE_MS);
+        assert_eq!(shown(&app).0.len(), 2);
+        assert_eq!(app.enemies[0].vitals.hp.current, full_hp - 5);
     }
 }

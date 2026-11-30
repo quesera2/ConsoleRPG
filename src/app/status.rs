@@ -26,6 +26,7 @@ impl Pool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Vitals {
     pub(super) hp: Pool,
     pub(super) mp: Pool,
