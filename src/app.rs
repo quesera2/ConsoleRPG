@@ -6,9 +6,9 @@ mod status;
 mod timer;
 mod ui;
 
-use battle::{Effect, GameUnit, apply};
+use battle::{ActionDetail, Effect, GameAction, GameUnit, Target, apply, resolve_turn};
 use crossterm::event;
-use enemies::{Enemy, EnemyGroup, EnemyGroupId, create_enemy_groups};
+use enemies::{Enemy, EnemyGroup, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
@@ -184,27 +184,18 @@ impl App {
                     (self.cursor_position.enemy_group_position + 1).min(groups.len() - 1)
             }
             GameInput::Confirm => {
-                let Some(_) = groups.get(self.cursor_position.enemy_group_position) else {
+                let Some(group) = groups.get(self.cursor_position.enemy_group_position) else {
                     return;
                 };
-                // TODO: ダミーメッセージを入れており、後から戦闘処理に差し替える
                 self.battle_state = BattleState::DisplayMessage {
-                    pending_events: VecDeque::from([
-                        BattleEvent::Message {
-                            text: "ゆうしゃのこうげき！".to_string(),
-                            effect: None,
+                    pending_events: resolve_turn(
+                        &self.player,
+                        &self.enemy_groups,
+                        GameAction {
+                            actor: GameUnit::Player,
+                            action_detail: ActionDetail::Attack(Target::EnemyGroup(group.id)),
                         },
-                        BattleEvent::Message {
-                            text: "スライムＡに5のダメージを与えた！".to_string(),
-                            effect: Some(Effect::Damage {
-                                unit: GameUnit::Enemy {
-                                    group_id: EnemyGroupId(0),
-                                    index: 0,
-                                },
-                                amount: 5,
-                            }),
-                        },
-                    ]),
+                    ),
                     messages: Vec::new(),
                     last_shown_at: Instant::now(),
                     show_next: false,
@@ -253,6 +244,22 @@ enum BattleEvent {
     },
     /// メッセージをクリア
     PageBreak,
+}
+
+impl BattleEvent {
+    fn message(message: String) -> Self {
+        BattleEvent::Message {
+            text: message,
+            effect: None,
+        }
+    }
+
+    fn action(message: String, effect: Effect) -> Self {
+        BattleEvent::Message {
+            text: message,
+            effect: Some(effect),
+        }
+    }
 }
 
 enum BattleState {
@@ -308,6 +315,7 @@ impl CursorPosition {
 
 #[cfg(test)]
 mod tests {
+    use super::enemies::EnemyGroupId;
     use super::*;
 
     #[test]

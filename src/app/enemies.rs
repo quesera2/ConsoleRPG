@@ -70,6 +70,7 @@ impl EnemyType {
 }
 
 // 個体ごとのデータ
+#[derive(Clone, Eq, PartialEq)]
 pub(super) struct Enemy {
     pub(super) enemy_type: EnemyType,
     // 同じ種族が複数いるときの識別番号（0ならＡ）。1体だけならNone
@@ -81,6 +82,7 @@ pub(super) struct Enemy {
 #[derive(Copy, Clone, Eq, PartialEq)]
 pub(super) struct EnemyGroupId(pub(super) u8);
 
+#[derive(Clone, Eq, PartialEq)]
 pub(super) struct EnemyGroup {
     pub(super) id: EnemyGroupId,
     pub(super) enemies: Vec<Enemy>,

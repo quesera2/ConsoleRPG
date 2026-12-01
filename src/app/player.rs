@@ -1,5 +1,6 @@
 use super::status::{Pool, Vitals};
 
+#[derive(Clone, Eq, PartialEq)]
 pub(super) struct Player {
     pub(super) name: String,
     pub(super) vitals: Vitals,

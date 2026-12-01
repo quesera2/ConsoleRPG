@@ -97,6 +97,10 @@ impl App {
         .split(row);
 
         for (&slot, enemy) in slots.iter().zip(self.all_enemies()) {
+            if enemy.is_dead {
+                continue;
+            }
+
             let [gauge_area, _, body_area] = Layout::vertical([
                 Constraint::Length(1),
                 Constraint::Length(1),

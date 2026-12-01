@@ -4,9 +4,20 @@ use super::status::Vitals;
 use crate::app::BattleEvent;
 use std::collections::VecDeque;
 
-/// 攻撃対象を示す
+/// 行動対象を示す
 pub(super) enum Target {
-    EnemyGroup {},
+    EnemyGroup(EnemyGroupId),
+}
+
+/// 行動内容を表す
+pub(super) enum ActionDetail {
+    Attack(Target),
+}
+
+/// 誰がどういう行動をしたかを表す
+pub(super) struct GameAction {
+    pub(super) actor: GameUnit,
+    pub(super) action_detail: ActionDetail,
 }
 
 /// 行動の主体・対象を示す
@@ -21,7 +32,27 @@ pub(super) enum GameUnit {
 }
 
 impl GameUnit {
-    fn enemy(self, enemy_groups: &mut [EnemyGroup]) -> Option<&mut Enemy> {
+    fn name(self, player: &Player, enemy_groups: &[EnemyGroup]) -> String {
+        match self {
+            GameUnit::Player => player.name.clone(),
+            GameUnit::Enemy { .. } => self
+                .enemy(enemy_groups)
+                .expect("生成されたモンスターを指定するため、必ず存在する")
+                .display_name(),
+        }
+    }
+
+    fn enemy(self, enemy_groups: &[EnemyGroup]) -> Option<&Enemy> {
+        match self {
+            GameUnit::Player => None,
+            GameUnit::Enemy { group_id, index } => enemy_groups
+                .iter()
+                .find(|g| g.id == group_id)
+                .and_then(|g| g.enemies.get(index)),
+        }
+    }
+
+    fn enemy_mut(self, enemy_groups: &mut [EnemyGroup]) -> Option<&mut Enemy> {
         match self {
             GameUnit::Player => None,
             GameUnit::Enemy { group_id, index } => enemy_groups
@@ -31,14 +62,21 @@ impl GameUnit {
         }
     }
 
-    fn vitals<'a>(
+    fn vitals(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Option<Vitals> {
+        match self {
+            GameUnit::Player => Some(player.vitals),
+            GameUnit::Enemy { .. } => self.enemy(enemy_groups).map(|e| e.vitals),
+        }
+    }
+
+    fn vitals_mut<'a>(
         self,
         player: &'a mut Player,
         enemy_groups: &'a mut [EnemyGroup],
     ) -> Option<&'a mut Vitals> {
         match self {
             GameUnit::Player => Some(&mut player.vitals),
-            GameUnit::Enemy { .. } => self.enemy(enemy_groups).map(|e| &mut e.vitals),
+            GameUnit::Enemy { .. } => self.enemy_mut(enemy_groups).map(|e| &mut e.vitals),
         }
     }
 }
@@ -55,14 +93,14 @@ pub(super) enum Effect {
 pub(super) fn apply(player: &mut Player, enemy_groups: &mut [EnemyGroup], effect: &Effect) {
     match effect {
         Effect::Damage { unit, amount } => {
-            if let Some(vitals) = unit.vitals(player, enemy_groups) {
+            if let Some(vitals) = unit.vitals_mut(player, enemy_groups) {
                 vitals.hp = vitals.hp.decrease(*amount);
             }
         }
         Effect::Defeat { unit } => match unit {
             GameUnit::Player => player.is_dead = true,
             GameUnit::Enemy { .. } => {
-                if let Some(enemy) = unit.enemy(enemy_groups) {
+                if let Some(enemy) = unit.enemy_mut(enemy_groups) {
                     enemy.is_dead = true;
                 }
             }
@@ -70,12 +108,106 @@ pub(super) fn apply(player: &mut Player, enemy_groups: &mut [EnemyGroup], effect
     }
 }
 
-pub(super) fn resolve(player: &mut Player, enemies: &mut [Enemy]) -> VecDeque<BattleEvent> {
-    let mut deque = VecDeque::new();
+pub(super) fn resolve_turn(
+    player: &Player,
+    enemy_groups: &[EnemyGroup],
+    player_game_action: GameAction,
+) -> VecDeque<BattleEvent> {
+    let mut player = player.clone();
+    let mut enemy_groups = enemy_groups.to_vec();
 
-    //TODO: 素早さ順に並び替える
+    //TODO: 敵の行動を決定する
 
-    return deque;
+    //TODO: 素早さ順に並び替える、今はプレイヤーのみとする
+    let actions: Vec<GameAction> = vec![player_game_action];
+
+    let mut deque: VecDeque<BattleEvent> = VecDeque::new();
+
+    // それぞれの行動を適用する
+    for action in actions {
+        match action.action_detail {
+            ActionDetail::Attack(target) => {
+                deque.push_back(BattleEvent::message(format!(
+                    "{attacker_name}のこうげき！",
+                    attacker_name = action.actor.name(&player, &enemy_groups)
+                )));
+                // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
+                // TODO: グループ攻撃・全体攻撃をどうするか？
+                // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
+                let (enemy_group_id, enemy_index) = match target {
+                    Target::EnemyGroup(enemy_group_id) => (
+                        enemy_group_id,
+                        find_minimum_hp_enemy(&enemy_groups, enemy_group_id),
+                    ),
+                };
+                //TODO: ダメージ計算
+                let amount = 5;
+                let defender_unit = GameUnit::Enemy {
+                    group_id: enemy_group_id,
+                    index: enemy_index,
+                };
+                let damage_effect = Effect::Damage {
+                    unit: defender_unit,
+                    amount,
+                };
+                apply(&mut player, &mut enemy_groups, &damage_effect);
+                deque.push_back(BattleEvent::action(
+                    format!(
+                        "{defender_name}に{damage}ポイントのダメージをあたえた！",
+                        defender_name = defender_unit.name(&player, &enemy_groups),
+                        damage = amount,
+                    ),
+                    damage_effect,
+                ));
+
+                // 死亡判定
+                if let Some(vitals) = defender_unit.vitals(&player, &enemy_groups)
+                    && vitals.hp.current == 0
+                {
+                    let defeat_effect = Effect::Defeat {
+                        unit: defender_unit,
+                    };
+                    apply(&mut player, &mut enemy_groups, &defeat_effect);
+                    let defeat_event = match defender_unit {
+                        GameUnit::Player => BattleEvent::action(
+                            format!(
+                                "{defender_name}はたおれた。",
+                                defender_name = defender_unit.name(&player, &enemy_groups)
+                            ),
+                            defeat_effect,
+                        ),
+                        GameUnit::Enemy { .. } => BattleEvent::action(
+                            format!(
+                                "{defender_name}をやっつけた。",
+                                defender_name = defender_unit.name(&player, &enemy_groups)
+                            ),
+                            defeat_effect,
+                        ),
+                    };
+                    deque.push_back(defeat_event);
+                }
+
+                //TODO: 全滅判定
+            }
+        }
+    }
+    deque
+}
+
+#[must_use]
+fn find_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroupId) -> usize {
+    enemy_groups
+        .iter()
+        .find(|g| g.id == enemy_group_id)
+        .and_then(|g| {
+            g.enemies
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !e.is_dead)
+                .min_by_key(|(_, e)| e.vitals.hp.current)
+                .map(|(idx, _)| idx)
+        })
+        .expect("全滅しているグループには攻撃しない")
 }
 
 #[cfg(test)]
