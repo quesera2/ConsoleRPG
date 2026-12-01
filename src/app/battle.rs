@@ -2,6 +2,7 @@ use super::enemies::Enemy;
 use super::player::Player;
 use super::status::Vitals;
 
+/// 行動の対象を示す
 pub(super) enum Target {
     Player,
     /// 敵のインデックス
@@ -23,6 +24,7 @@ impl Target {
     }
 }
 
+/// 戦闘メッセージに付与する効果
 pub(super) enum Effect {
     /// ダメージ
     Damage { target: Target, amount: u32 },
@@ -30,6 +32,7 @@ pub(super) enum Effect {
     Defeat { target: Target },
 }
 
+/// プレイヤーと敵に効果を適用する
 pub(super) fn apply(player: &mut Player, enemies: &mut [Enemy], effect: &Effect) {
     match effect {
         Effect::Damage { target, amount } => {
