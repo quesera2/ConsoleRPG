@@ -1,9 +1,11 @@
 use super::enemies::Enemy;
 use super::player::Player;
 use super::status::Vitals;
+use crate::app::BattleEvent;
+use std::collections::VecDeque;
 
-/// 行動の対象を示す
-pub(super) enum Target {
+/// 行動の主体・対象を示す
+pub(super) enum GameUnit {
     Player,
     /// 敵のインデックス
     Enemy {
@@ -11,15 +13,15 @@ pub(super) enum Target {
     },
 }
 
-impl Target {
+impl GameUnit {
     fn vitals<'a>(
         &self,
         player: &'a mut Player,
         enemies: &'a mut [Enemy],
     ) -> Option<&'a mut Vitals> {
         match self {
-            Target::Player => Some(&mut player.vitals),
-            Target::Enemy { index } => enemies.get_mut(*index).map(|e| &mut e.vitals),
+            GameUnit::Player => Some(&mut player.vitals),
+            GameUnit::Enemy { index } => enemies.get_mut(*index).map(|e| &mut e.vitals),
         }
     }
 }
@@ -27,28 +29,36 @@ impl Target {
 /// 戦闘メッセージに付与する効果
 pub(super) enum Effect {
     /// ダメージ
-    Damage { target: Target, amount: u32 },
+    Damage { unit: GameUnit, amount: u32 },
     /// 撃破
-    Defeat { target: Target },
+    Defeat { unit: GameUnit },
 }
 
 /// プレイヤーと敵に効果を適用する
 pub(super) fn apply(player: &mut Player, enemies: &mut [Enemy], effect: &Effect) {
     match effect {
-        Effect::Damage { target, amount } => {
-            if let Some(vitals) = target.vitals(player, enemies) {
+        Effect::Damage { unit, amount } => {
+            if let Some(vitals) = unit.vitals(player, enemies) {
                 vitals.hp = vitals.hp.decrease(*amount);
             }
         }
-        Effect::Defeat { target } => match target {
-            Target::Player => player.is_dead = true,
-            Target::Enemy { index } => {
+        Effect::Defeat { unit } => match unit {
+            GameUnit::Player => player.is_dead = true,
+            GameUnit::Enemy { index } => {
                 if let Some(enemy) = enemies.get_mut(*index) {
                     enemy.is_dead = true;
                 }
             }
         },
     }
+}
+
+pub(super) fn resolve(player: &mut Player, enemies: &mut [Enemy]) -> VecDeque<BattleEvent> {
+    let mut deque = VecDeque::new();
+
+    //TODO: 素早さ順に並び替える
+
+    return deque;
 }
 
 #[cfg(test)]
@@ -79,7 +89,7 @@ mod tests {
         let mut player = player();
         let mut enemies = enemies();
         let effect = Effect::Damage {
-            target: Target::Player,
+            unit: GameUnit::Player,
             amount: 7,
         };
 
@@ -93,7 +103,7 @@ mod tests {
         let mut player = player();
         let mut enemies = enemies();
         let effect = Effect::Damage {
-            target: Target::Enemy { index: 1 },
+            unit: GameUnit::Enemy { index: 1 },
             amount: 5,
         };
 
@@ -108,7 +118,7 @@ mod tests {
         let mut player = player();
         let mut enemies = enemies();
         let effect = Effect::Damage {
-            target: Target::Enemy { index: 99 },
+            unit: GameUnit::Enemy { index: 99 },
             amount: 5,
         };
 
@@ -123,7 +133,7 @@ mod tests {
         let mut player = player();
         let mut enemies = enemies();
         let effect = Effect::Defeat {
-            target: Target::Player,
+            unit: GameUnit::Player,
         };
 
         apply(&mut player, &mut enemies, &effect);
@@ -137,7 +147,7 @@ mod tests {
         let mut player = player();
         let mut enemies = enemies();
         let effect = Effect::Defeat {
-            target: Target::Enemy { index: 2 },
+            unit: GameUnit::Enemy { index: 2 },
         };
 
         apply(&mut player, &mut enemies, &effect);
@@ -151,7 +161,7 @@ mod tests {
         let mut player = player();
         let mut enemies = enemies();
         let effect = Effect::Defeat {
-            target: Target::Enemy { index: 99 },
+            unit: GameUnit::Enemy { index: 99 },
         };
 
         apply(&mut player, &mut enemies, &effect);

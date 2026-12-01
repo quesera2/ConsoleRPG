@@ -6,7 +6,7 @@ mod status;
 mod timer;
 mod ui;
 
-use battle::{Effect, Target, apply};
+use battle::{Effect, GameUnit, apply};
 use crossterm::event;
 use enemies::{Enemy, EnemyGroup, EnemyType};
 use input::{GameInput, Input, SystemInput};
@@ -208,7 +208,7 @@ impl App {
                         BattleEvent::Message {
                             text: "スライムＡに5のダメージを与えた！".to_string(),
                             effect: Some(Effect::Damage {
-                                target: Target::Enemy { index: 0 },
+                                unit: GameUnit::Enemy { index: 0 },
                                 amount: 5,
                             }),
                         },
@@ -568,7 +568,7 @@ mod tests {
                 BattleEvent::Message {
                     text: "スライムＡに5のダメージを与えた！".to_string(),
                     effect: Some(Effect::Damage {
-                        target: Target::Enemy { index: 0 },
+                        unit: GameUnit::Enemy { index: 0 },
                         amount: 5,
                     }),
                 },
