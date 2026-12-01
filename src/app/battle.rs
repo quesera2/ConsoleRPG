@@ -1,27 +1,44 @@
-use super::enemies::Enemy;
+use super::enemies::{Enemy, EnemyGroup, EnemyGroupId};
 use super::player::Player;
 use super::status::Vitals;
 use crate::app::BattleEvent;
 use std::collections::VecDeque;
 
+/// 攻撃対象を示す
+pub(super) enum Target {
+    EnemyGroup {},
+}
+
 /// 行動の主体・対象を示す
+#[derive(Copy, Clone)]
 pub(super) enum GameUnit {
     Player,
-    /// 敵のインデックス
+    /// 敵のグループIDとグループ内部のインデックス
     Enemy {
+        group_id: EnemyGroupId,
         index: usize,
     },
 }
 
 impl GameUnit {
+    fn enemy(self, enemy_groups: &mut [EnemyGroup]) -> Option<&mut Enemy> {
+        match self {
+            GameUnit::Player => None,
+            GameUnit::Enemy { group_id, index } => enemy_groups
+                .iter_mut()
+                .find(|g| g.id == group_id)
+                .and_then(|g| g.enemies.get_mut(index)),
+        }
+    }
+
     fn vitals<'a>(
-        &self,
+        self,
         player: &'a mut Player,
-        enemies: &'a mut [Enemy],
+        enemy_groups: &'a mut [EnemyGroup],
     ) -> Option<&'a mut Vitals> {
         match self {
             GameUnit::Player => Some(&mut player.vitals),
-            GameUnit::Enemy { index } => enemies.get_mut(*index).map(|e| &mut e.vitals),
+            GameUnit::Enemy { .. } => self.enemy(enemy_groups).map(|e| &mut e.vitals),
         }
     }
 }
@@ -35,17 +52,17 @@ pub(super) enum Effect {
 }
 
 /// プレイヤーと敵に効果を適用する
-pub(super) fn apply(player: &mut Player, enemies: &mut [Enemy], effect: &Effect) {
+pub(super) fn apply(player: &mut Player, enemy_groups: &mut [EnemyGroup], effect: &Effect) {
     match effect {
         Effect::Damage { unit, amount } => {
-            if let Some(vitals) = unit.vitals(player, enemies) {
+            if let Some(vitals) = unit.vitals(player, enemy_groups) {
                 vitals.hp = vitals.hp.decrease(*amount);
             }
         }
         Effect::Defeat { unit } => match unit {
             GameUnit::Player => player.is_dead = true,
-            GameUnit::Enemy { index } => {
-                if let Some(enemy) = enemies.get_mut(*index) {
+            GameUnit::Enemy { .. } => {
+                if let Some(enemy) = unit.enemy(enemy_groups) {
                     enemy.is_dead = true;
                 }
             }
@@ -70,103 +87,190 @@ mod tests {
         Player::new("ゆうしゃ".to_string(), 30, 10)
     }
 
-    fn enemies() -> Vec<Enemy> {
-        (0..3)
-            .map(|n| Enemy::new(EnemyType::Slime, Some(n)))
+    fn group_id(id: u8) -> EnemyGroupId {
+        EnemyGroupId(id)
+    }
+
+    /// グループ0にスライム2体、グループ1にスライム1体
+    fn enemy_groups() -> Vec<EnemyGroup> {
+        vec![
+            EnemyGroup {
+                id: group_id(0),
+                enemies: (0..2)
+                    .map(|n| Enemy::new(EnemyType::Slime, Some(n)))
+                    .collect(),
+            },
+            EnemyGroup {
+                id: group_id(1),
+                enemies: vec![Enemy::new(EnemyType::Slime, Some(2))],
+            },
+        ]
+    }
+
+    /// グループごとの HP 一覧
+    fn enemy_hps(groups: &[EnemyGroup]) -> Vec<Vec<u32>> {
+        groups
+            .iter()
+            .map(|g| g.enemies.iter().map(|e| e.vitals.hp.current).collect())
             .collect()
     }
 
-    fn enemy_hps(enemies: &[Enemy]) -> Vec<u32> {
-        enemies.iter().map(|e| e.vitals.hp.current).collect()
-    }
-
-    fn enemy_deaths(enemies: &[Enemy]) -> Vec<bool> {
-        enemies.iter().map(|e| e.is_dead).collect()
+    /// グループごとの撃破フラグ一覧
+    fn enemy_deaths(groups: &[EnemyGroup]) -> Vec<Vec<bool>> {
+        groups
+            .iter()
+            .map(|g| g.enemies.iter().map(|e| e.is_dead).collect())
+            .collect()
     }
 
     #[test]
     fn damage_to_player_reduces_hp() {
         let mut player = player();
-        let mut enemies = enemies();
+        let mut groups = enemy_groups();
         let effect = Effect::Damage {
             unit: GameUnit::Player,
             amount: 7,
         };
 
-        apply(&mut player, &mut enemies, &effect);
+        apply(&mut player, &mut groups, &effect);
 
         assert_eq!(player.vitals.hp.current, 23);
+        assert_eq!(enemy_hps(&groups), vec![vec![15, 15], vec![15]]);
     }
 
     #[test]
     fn damage_to_enemy_reduces_only_target_hp() {
         let mut player = player();
-        let mut enemies = enemies();
+        let mut groups = enemy_groups();
         let effect = Effect::Damage {
-            unit: GameUnit::Enemy { index: 1 },
+            unit: GameUnit::Enemy {
+                group_id: group_id(0),
+                index: 1,
+            },
             amount: 5,
         };
 
-        apply(&mut player, &mut enemies, &effect);
+        apply(&mut player, &mut groups, &effect);
 
-        assert_eq!(enemy_hps(&enemies), vec![15, 10, 15]);
+        assert_eq!(enemy_hps(&groups), vec![vec![15, 10], vec![15]]);
         assert_eq!(player.vitals.hp.current, 30);
+    }
+
+    #[test]
+    fn damage_to_enemy_in_second_group() {
+        let mut player = player();
+        let mut groups = enemy_groups();
+        let effect = Effect::Damage {
+            unit: GameUnit::Enemy {
+                group_id: group_id(1),
+                index: 0,
+            },
+            amount: 5,
+        };
+
+        apply(&mut player, &mut groups, &effect);
+
+        assert_eq!(enemy_hps(&groups), vec![vec![15, 15], vec![10]]);
     }
 
     #[test]
     fn damage_to_out_of_range_enemy_is_ignored() {
         let mut player = player();
-        let mut enemies = enemies();
+        let mut groups = enemy_groups();
         let effect = Effect::Damage {
-            unit: GameUnit::Enemy { index: 99 },
+            unit: GameUnit::Enemy {
+                group_id: group_id(0),
+                index: 99,
+            },
             amount: 5,
         };
 
-        apply(&mut player, &mut enemies, &effect);
+        apply(&mut player, &mut groups, &effect);
 
-        assert_eq!(enemy_hps(&enemies), vec![15, 15, 15]);
+        assert_eq!(enemy_hps(&groups), vec![vec![15, 15], vec![15]]);
+        assert_eq!(player.vitals.hp.current, 30);
+    }
+
+    #[test]
+    fn damage_to_unknown_group_is_ignored() {
+        let mut player = player();
+        let mut groups = enemy_groups();
+        let effect = Effect::Damage {
+            unit: GameUnit::Enemy {
+                group_id: group_id(99),
+                index: 0,
+            },
+            amount: 5,
+        };
+
+        apply(&mut player, &mut groups, &effect);
+
+        assert_eq!(enemy_hps(&groups), vec![vec![15, 15], vec![15]]);
         assert_eq!(player.vitals.hp.current, 30);
     }
 
     #[test]
     fn defeat_marks_player_dead() {
         let mut player = player();
-        let mut enemies = enemies();
+        let mut groups = enemy_groups();
         let effect = Effect::Defeat {
             unit: GameUnit::Player,
         };
 
-        apply(&mut player, &mut enemies, &effect);
+        apply(&mut player, &mut groups, &effect);
 
         assert!(player.is_dead);
-        assert_eq!(enemy_deaths(&enemies), vec![false, false, false]);
+        assert_eq!(enemy_deaths(&groups), vec![vec![false, false], vec![false]]);
     }
 
     #[test]
     fn defeat_marks_only_target_enemy_dead() {
         let mut player = player();
-        let mut enemies = enemies();
+        let mut groups = enemy_groups();
         let effect = Effect::Defeat {
-            unit: GameUnit::Enemy { index: 2 },
+            unit: GameUnit::Enemy {
+                group_id: group_id(1),
+                index: 0,
+            },
         };
 
-        apply(&mut player, &mut enemies, &effect);
+        apply(&mut player, &mut groups, &effect);
 
-        assert_eq!(enemy_deaths(&enemies), vec![false, false, true]);
+        assert_eq!(enemy_deaths(&groups), vec![vec![false, false], vec![true]]);
         assert!(!player.is_dead);
     }
 
     #[test]
     fn defeat_out_of_range_enemy_is_ignored() {
         let mut player = player();
-        let mut enemies = enemies();
+        let mut groups = enemy_groups();
         let effect = Effect::Defeat {
-            unit: GameUnit::Enemy { index: 99 },
+            unit: GameUnit::Enemy {
+                group_id: group_id(0),
+                index: 99,
+            },
         };
 
-        apply(&mut player, &mut enemies, &effect);
+        apply(&mut player, &mut groups, &effect);
 
-        assert_eq!(enemy_deaths(&enemies), vec![false, false, false]);
+        assert_eq!(enemy_deaths(&groups), vec![vec![false, false], vec![false]]);
+        assert!(!player.is_dead);
+    }
+
+    #[test]
+    fn defeat_unknown_group_is_ignored() {
+        let mut player = player();
+        let mut groups = enemy_groups();
+        let effect = Effect::Defeat {
+            unit: GameUnit::Enemy {
+                group_id: group_id(99),
+                index: 0,
+            },
+        };
+
+        apply(&mut player, &mut groups, &effect);
+
+        assert_eq!(enemy_deaths(&groups), vec![vec![false, false], vec![false]]);
         assert!(!player.is_dead);
     }
 }

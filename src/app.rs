@@ -8,7 +8,7 @@ mod ui;
 
 use battle::{Effect, GameUnit, apply};
 use crossterm::event;
-use enemies::{Enemy, EnemyGroup, EnemyType};
+use enemies::{Enemy, EnemyGroup, EnemyGroupId, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
@@ -25,7 +25,7 @@ const MESSAGE_INTERVAL: Duration = Duration::from_millis(400);
 
 pub struct App {
     player: Player,
-    enemies: Vec<Enemy>,
+    enemy_groups: Vec<EnemyGroup>,
     battle_state: BattleState,
     // 終了フラグ
     should_quit: bool,
@@ -34,14 +34,9 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        // 同じ種族が3体なので、全員に識別番号を振る
-        let enemies = (0..3)
-            .map(|n| Enemy::new(EnemyType::Slime, Some(n)))
-            .collect();
-
         Self {
             player: Player::new("ゆうしゃ".to_string(), 30, 10),
-            enemies,
+            enemy_groups: create_enemy_groups(),
             battle_state: BattleState::CommandSelect {
                 blink_timer: BlinkTimer::start(),
             },
@@ -84,7 +79,7 @@ impl App {
                     Some(BattleEvent::Message { text, effect }) => {
                         messages.push(text);
                         if let Some(effect) = effect {
-                            apply(&mut self.player, &mut self.enemies, &effect);
+                            apply(&mut self.player, &mut self.enemy_groups, &effect);
                         }
                         *last_shown_at = now;
                     }
@@ -106,22 +101,16 @@ impl App {
         Ok(())
     }
 
-    fn enemy_groups(&self) -> Vec<EnemyGroup> {
-        let mut groups: Vec<EnemyGroup> = Vec::new();
-        //TODO: 敵の生存フラグを追加したら生存している場合のみ加算するように修正
-        for enemy in &self.enemies {
-            match groups
-                .iter_mut()
-                .find(|group| group.enemy_type == enemy.enemy_type)
-            {
-                Some(group) => group.count += 1,
-                None => groups.push(EnemyGroup {
-                    enemy_type: enemy.enemy_type,
-                    count: 1,
-                }),
-            }
-        }
-        groups
+    // 全グループの全個体を、グループ順・グループ内の順に並べる
+    fn all_enemies(&self) -> impl Iterator<Item = &Enemy> {
+        self.enemy_groups.iter().flat_map(|g| g.enemies.iter())
+    }
+
+    fn active_enemy_groups(&self) -> Vec<&EnemyGroup> {
+        self.enemy_groups
+            .iter()
+            .filter(|g| !g.is_terminated())
+            .collect()
     }
 
     fn handle_events() -> io::Result<Option<Input>> {
@@ -183,7 +172,7 @@ impl App {
 
     fn handle_enemy_select_input(&mut self, input: GameInput) {
         let previous_cursor_position = self.cursor_position.enemy_group_position;
-        let groups = self.enemy_groups();
+        let groups = self.active_enemy_groups();
         debug_assert!(!groups.is_empty(), "敵選択時、必ず１グループ以上存在する");
         match input {
             GameInput::Up => {
@@ -208,7 +197,10 @@ impl App {
                         BattleEvent::Message {
                             text: "スライムＡに5のダメージを与えた！".to_string(),
                             effect: Some(Effect::Damage {
-                                unit: GameUnit::Enemy { index: 0 },
+                                unit: GameUnit::Enemy {
+                                    group_id: EnemyGroupId(0),
+                                    index: 0,
+                                },
                                 amount: 5,
                             }),
                         },
@@ -568,24 +560,30 @@ mod tests {
                 BattleEvent::Message {
                     text: "スライムＡに5のダメージを与えた！".to_string(),
                     effect: Some(Effect::Damage {
-                        unit: GameUnit::Enemy { index: 0 },
+                        unit: GameUnit::Enemy {
+                            group_id: EnemyGroupId(0),
+                            index: 0,
+                        },
                         amount: 5,
                     }),
                 },
             ],
             vec![],
         );
-        let full_hp = app.enemies[0].vitals.hp.current;
+        let full_hp = app.enemy_groups[0].enemies[0].vitals.hp.current;
 
         // 1行目が出た時点では、まだ HP は変わらない
         let first_shown_at = base + INITIAL_MESSAGE_INTERVAL + ONE_MS;
         app.update(first_shown_at);
         assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
-        assert_eq!(app.enemies[0].vitals.hp.current, full_hp);
+        assert_eq!(app.enemy_groups[0].enemies[0].vitals.hp.current, full_hp);
 
         // ダメージの行が出た瞬間に HP が減る
         app.update(first_shown_at + MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0.len(), 2);
-        assert_eq!(app.enemies[0].vitals.hp.current, full_hp - 5);
+        assert_eq!(
+            app.enemy_groups[0].enemies[0].vitals.hp.current,
+            full_hp - 5
+        );
     }
 }

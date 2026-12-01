@@ -1,7 +1,4 @@
-use super::{
-    App, BattleState, Command,
-    enemies::{Enemy, EnemyGroup},
-};
+use super::{App, BattleState, Command, enemies::EnemyGroup};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
@@ -28,7 +25,6 @@ impl Widget for &App {
                     bottom_area,
                     buf,
                 );
-                render_enemy_list(&self.enemy_groups(), None, bottom_area, buf);
             }
             BattleState::AttackEnemySelect { blink_timer } => {
                 render_command(
@@ -37,7 +33,7 @@ impl Widget for &App {
                     buf,
                 );
                 render_enemy_list(
-                    &self.enemy_groups(),
+                    &self.active_enemy_groups(),
                     blink_timer
                         .is_on()
                         .then_some(self.cursor_position.enemy_group_position),
@@ -83,27 +79,24 @@ impl App {
     fn render_enemies(&self, area: Rect, buf: &mut Buffer) {
         // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
         let height = self
-            .enemies
-            .iter()
-            .map(Enemy::art)
-            .map(|art| art.height())
+            .all_enemies()
+            .map(|e| e.art().height())
             .max()
             .unwrap_or(0)
             + 2;
         let [row] = Layout::vertical([Constraint::Length(height)])
             .flex(Flex::Center)
             .areas(area);
+        // 個体ごとに1スロット
         let slots = Layout::horizontal(
-            self.enemies
-                .iter()
-                .map(Enemy::art)
-                .map(|art| Constraint::Length(art.width())),
+            self.all_enemies()
+                .map(|e| Constraint::Length(e.art().width())),
         )
         .flex(Flex::Center)
         .spacing(4)
         .split(row);
 
-        for (&slot, enemy) in slots.iter().zip(self.enemies.iter()) {
+        for (&slot, enemy) in slots.iter().zip(self.all_enemies()) {
             let [gauge_area, _, body_area] = Layout::vertical([
                 Constraint::Length(1),
                 Constraint::Length(1),
@@ -146,7 +139,7 @@ fn render_command(cursor_position: Option<usize>, area: Rect, buf: &mut Buffer) 
 }
 
 fn render_enemy_list(
-    enemy_groups: &[EnemyGroup],
+    enemy_groups: &[&EnemyGroup],
     cursor_position: Option<usize>,
     area: Rect,
     buf: &mut Buffer,
@@ -173,11 +166,11 @@ fn render_enemy_list(
     let diff = u32::from('０') - u32::from('0');
     for (row, group) in enemy_inner.rows().zip(enemy_groups) {
         // 同じ行に左寄せと右寄せで重ねて描く
-        Line::from(format!("  {name}", name = group.enemy_type.data().name))
+        Line::from(format!("  {name}", name = group.name()))
             .left_aligned()
             .render(row, buf);
         let count = group
-            .count
+            .living_enemy_count()
             .to_string()
             .chars()
             .map(|c| char::from_u32(u32::from(c) + diff).expect("０〜９の範囲に必ず収まる"))

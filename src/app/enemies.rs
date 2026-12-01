@@ -12,6 +12,15 @@ const SLIME_ART: &[&str] = &[
     r" `-.._______..-' ",
 ];
 
+pub(super) fn create_enemy_groups() -> Vec<EnemyGroup> {
+    vec![EnemyGroup {
+        id: EnemyGroupId(0),
+        enemies: (0..3)
+            .map(|n| Enemy::new(EnemyType::Slime, Some(n)))
+            .collect(),
+    }]
+}
+
 // 種族ごとに共通のデータ
 pub(super) struct EnemyData {
     pub(super) name: &'static str,
@@ -69,9 +78,31 @@ pub(super) struct Enemy {
     pub(super) is_dead: bool,
 }
 
+#[derive(Copy, Clone, Eq, PartialEq)]
+pub(super) struct EnemyGroupId(pub(super) u8);
+
 pub(super) struct EnemyGroup {
-    pub(super) enemy_type: EnemyType,
-    pub(super) count: u16,
+    pub(super) id: EnemyGroupId,
+    pub(super) enemies: Vec<Enemy>,
+}
+
+impl EnemyGroup {
+    pub(super) fn is_terminated(&self) -> bool {
+        self.enemies.iter().all(|e| e.is_dead)
+    }
+
+    pub(super) fn living_enemy_count(&self) -> usize {
+        self.enemies.iter().filter(|e| !e.is_dead).count()
+    }
+
+    pub(super) fn name(&self) -> &'static str {
+        self.enemies
+            .first()
+            .expect("敵グループは必ず1体以上の敵が登録されている")
+            .enemy_type
+            .data()
+            .name
+    }
 }
 
 impl Enemy {
