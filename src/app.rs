@@ -247,18 +247,8 @@ enum BattleEvent {
 }
 
 impl BattleEvent {
-    fn message(message: String) -> Self {
-        BattleEvent::Message {
-            text: message,
-            effect: None,
-        }
-    }
-
-    fn action(message: String, effect: Effect) -> Self {
-        BattleEvent::Message {
-            text: message,
-            effect: Some(effect),
-        }
+    fn message(text: String, effect: Option<Effect>) -> Self {
+        BattleEvent::Message { text, effect }
     }
 }
 
