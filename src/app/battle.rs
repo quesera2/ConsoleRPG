@@ -124,6 +124,29 @@ pub(super) fn apply(player: &mut Player, enemy_groups: &mut [EnemyGroup], effect
     }
 }
 
+pub(super) enum BattleResult {
+    Win,
+    Lose,
+}
+
+/// 戦闘結果を表す、戦闘継続中はNone
+pub(super) fn check_battle_result(
+    player: &Player,
+    enemy_groups: &[EnemyGroup],
+) -> Option<BattleResult> {
+    if player.is_dead {
+        Some(BattleResult::Lose)
+    } else if enemy_groups
+        .iter()
+        .flat_map(|g| &g.enemies)
+        .any(|e| !e.is_dead)
+    {
+        None
+    } else {
+        Some(BattleResult::Win)
+    }
+}
+
 struct TurnResolver {
     player: Player,
     enemy_groups: Vec<EnemyGroup>,
@@ -166,6 +189,10 @@ impl TurnResolver {
     fn vitals(&self, unit: GameUnit) -> Option<Vitals> {
         unit.vitals(&self.player, &self.enemy_groups)
     }
+
+    fn is_battle_finished(&self) -> bool {
+        check_battle_result(&self.player, &self.enemy_groups).is_some()
+    }
 }
 
 pub(super) fn resolve_turn(
@@ -206,7 +233,9 @@ pub(super) fn resolve_turn(
             ActionDetail::Attack(target) => resolve_attack(&mut resolver, action.actor, target),
         }
 
-        //TODO: 全滅判定
+        if resolver.is_battle_finished() {
+            break;
+        }
     }
 
     resolver.battle_event_queue
@@ -486,5 +515,67 @@ mod tests {
 
         assert_eq!(enemy_deaths(&groups), vec![vec![false, false], vec![false]]);
         assert!(!player.is_dead);
+    }
+
+    /// すべての敵を撃破済みにする
+    fn defeat_all_enemies(groups: &mut [EnemyGroup]) {
+        for enemy in groups.iter_mut().flat_map(|g| &mut g.enemies) {
+            enemy.is_dead = true;
+        }
+    }
+
+    #[test]
+    fn battle_continues_while_both_sides_alive() {
+        let player = player();
+        let groups = enemy_groups();
+
+        assert!(check_battle_result(&player, &groups).is_none());
+    }
+
+    #[test]
+    fn battle_continues_while_any_enemy_alive() {
+        let player = player();
+        let mut groups = enemy_groups();
+        defeat_all_enemies(&mut groups);
+        groups[1].enemies[0].is_dead = false;
+
+        assert!(check_battle_result(&player, &groups).is_none());
+    }
+
+    #[test]
+    fn battle_is_won_when_all_enemies_defeated() {
+        let player = player();
+        let mut groups = enemy_groups();
+        defeat_all_enemies(&mut groups);
+
+        assert!(matches!(
+            check_battle_result(&player, &groups),
+            Some(BattleResult::Win)
+        ));
+    }
+
+    #[test]
+    fn battle_is_lost_when_player_defeated() {
+        let mut player = player();
+        player.is_dead = true;
+        let groups = enemy_groups();
+
+        assert!(matches!(
+            check_battle_result(&player, &groups),
+            Some(BattleResult::Lose)
+        ));
+    }
+
+    #[test]
+    fn lose_takes_priority_when_both_sides_defeated() {
+        let mut player = player();
+        player.is_dead = true;
+        let mut groups = enemy_groups();
+        defeat_all_enemies(&mut groups);
+
+        assert!(matches!(
+            check_battle_result(&player, &groups),
+            Some(BattleResult::Lose)
+        ));
     }
 }

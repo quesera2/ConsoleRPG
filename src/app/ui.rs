@@ -1,4 +1,4 @@
-use super::{App, BattlePhase, Command, enemies::EnemyGroup};
+use super::{App, BattlePhase, Command, battle::BattleResult, enemies::EnemyGroup};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
@@ -41,7 +41,7 @@ impl Widget for &App {
                     buf,
                 );
             }
-            BattlePhase::DisplayMessage {
+            BattlePhase::DisplayBattleMessage {
                 messages,
                 show_next,
                 blink_timer,
@@ -53,6 +53,17 @@ impl Widget for &App {
                     bottom_area,
                     buf,
                 );
+            }
+            BattlePhase::DisplayBattleResult {
+                battle_result,
+                blink_timer,
+            } => {
+                let message = match battle_result {
+                    BattleResult::Win => "まもののむれをやっつけた！".to_string(),
+                    BattleResult::Lose => "ぜんめつした…".to_string(),
+                };
+
+                render_message(&[message], blink_timer.is_on(), bottom_area, buf);
             }
         }
     }
