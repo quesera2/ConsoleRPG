@@ -1,4 +1,4 @@
-use super::{App, BattleState, Command, enemies::EnemyGroup};
+use super::{App, BattlePhase, Command, enemies::EnemyGroup};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
@@ -16,8 +16,8 @@ impl Widget for &App {
 
         self.render_status(status_area, buf);
         self.render_enemies(enemy_area, buf);
-        match &self.battle_state {
-            BattleState::CommandSelect { blink_timer } => {
+        match &self.battle_phase {
+            BattlePhase::CommandSelect { blink_timer } => {
                 render_command(
                     blink_timer
                         .is_on()
@@ -26,7 +26,7 @@ impl Widget for &App {
                     buf,
                 );
             }
-            BattleState::AttackEnemySelect { blink_timer } => {
+            BattlePhase::AttackEnemySelect { blink_timer } => {
                 render_command(
                     Some(self.cursor_position.command_position),
                     bottom_area,
@@ -41,7 +41,7 @@ impl Widget for &App {
                     buf,
                 );
             }
-            BattleState::DisplayMessage {
+            BattlePhase::DisplayMessage {
                 messages,
                 show_next,
                 blink_timer,

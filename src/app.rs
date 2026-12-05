@@ -27,7 +27,7 @@ const PAGE_BREAK_INTERVAL: Duration = Duration::from_millis(600);
 pub struct App {
     player: Player,
     enemy_groups: Vec<EnemyGroup>,
-    battle_state: BattleState,
+    battle_phase: BattlePhase,
     // 終了フラグ
     should_quit: bool,
     cursor_position: CursorPosition,
@@ -38,7 +38,7 @@ impl Default for App {
         Self {
             player: Player::new("ゆうしゃ".to_string(), 30, 10),
             enemy_groups: create_enemy_groups(),
-            battle_state: BattleState::CommandSelect {
+            battle_phase: BattlePhase::CommandSelect {
                 blink_timer: BlinkTimer::start(),
             },
             should_quit: false,
@@ -59,9 +59,9 @@ impl App {
     }
 
     fn update(&mut self, now: Instant) {
-        match &mut self.battle_state {
-            BattleState::CommandSelect { .. } | BattleState::AttackEnemySelect { .. } => {}
-            BattleState::DisplayMessage {
+        match &mut self.battle_phase {
+            BattlePhase::CommandSelect { .. } | BattlePhase::AttackEnemySelect { .. } => {}
+            BattlePhase::DisplayMessage {
                 pending_events,
                 messages,
                 last_shown_at,
@@ -130,10 +130,10 @@ impl App {
         let Some(input) = input else { return };
         match input {
             Input::System(SystemInput::Quit) => self.should_quit = true,
-            Input::Game(game_input) => match self.battle_state {
-                BattleState::CommandSelect { .. } => self.handle_command_select_input(game_input),
-                BattleState::AttackEnemySelect { .. } => self.handle_enemy_select_input(game_input),
-                BattleState::DisplayMessage { show_next, .. } => {
+            Input::Game(game_input) => match self.battle_phase {
+                BattlePhase::CommandSelect { .. } => self.handle_command_select_input(game_input),
+                BattlePhase::AttackEnemySelect { .. } => self.handle_enemy_select_input(game_input),
+                BattlePhase::DisplayMessage { show_next, .. } => {
                     self.handle_command_display_message(show_next, game_input)
                 }
             },
@@ -158,7 +158,7 @@ impl App {
                 };
                 match current_command {
                     Command::Attack => {
-                        self.battle_state = BattleState::AttackEnemySelect {
+                        self.battle_phase = BattlePhase::AttackEnemySelect {
                             blink_timer: BlinkTimer::start(),
                         }
                     }
@@ -168,7 +168,7 @@ impl App {
             GameInput::Left | GameInput::Right | GameInput::Cancel => {}
         }
         if previous_cursor_position != self.cursor_position.command_position {
-            self.battle_state = BattleState::CommandSelect {
+            self.battle_phase = BattlePhase::CommandSelect {
                 blink_timer: BlinkTimer::start(),
             };
         }
@@ -191,7 +191,7 @@ impl App {
                 let Some(group) = groups.get(self.cursor_position.enemy_group_position) else {
                     return;
                 };
-                self.battle_state = BattleState::DisplayMessage {
+                self.battle_phase = BattlePhase::DisplayMessage {
                     pending_events: resolve_turn(
                         &self.player,
                         &self.enemy_groups,
@@ -208,14 +208,14 @@ impl App {
                 return;
             }
             GameInput::Cancel => {
-                self.battle_state = BattleState::CommandSelect {
+                self.battle_phase = BattlePhase::CommandSelect {
                     blink_timer: BlinkTimer::start(),
                 };
             }
             GameInput::Left | GameInput::Right => {}
         }
         if previous_cursor_position != self.cursor_position.enemy_group_position {
-            self.battle_state = BattleState::AttackEnemySelect {
+            self.battle_phase = BattlePhase::AttackEnemySelect {
                 blink_timer: BlinkTimer::start(),
             };
         }
@@ -226,7 +226,7 @@ impl App {
             GameInput::Confirm => {
                 if show_next {
                     self.cursor_position.reset();
-                    self.battle_state = BattleState::CommandSelect {
+                    self.battle_phase = BattlePhase::CommandSelect {
                         blink_timer: BlinkTimer::start(),
                     };
                 }
@@ -256,7 +256,7 @@ impl BattleEvent {
     }
 }
 
-enum BattleState {
+enum BattlePhase {
     /// コマンド選択
     CommandSelect { blink_timer: BlinkTimer },
     /// こうげきの敵選択
@@ -356,45 +356,45 @@ mod tests {
         // 初期位置は先頭の「たたかう」
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
-            app.battle_state,
-            BattleState::AttackEnemySelect { .. }
+            app.battle_phase,
+            BattlePhase::AttackEnemySelect { .. }
         ));
     }
 
     #[test]
     fn cancel_in_enemy_select_returns_to_command_select() {
         let mut app = App {
-            battle_state: BattleState::AttackEnemySelect {
+            battle_phase: BattlePhase::AttackEnemySelect {
                 blink_timer: BlinkTimer::start(),
             },
             ..App::default()
         };
         app.handle_input(Some(Input::Game(GameInput::Cancel)));
         assert!(matches!(
-            app.battle_state,
-            BattleState::CommandSelect { .. }
+            app.battle_phase,
+            BattlePhase::CommandSelect { .. }
         ));
     }
 
     #[test]
     fn confirm_in_enemy_select_moves_to_display_message() {
         let mut app = App {
-            battle_state: BattleState::AttackEnemySelect {
+            battle_phase: BattlePhase::AttackEnemySelect {
                 blink_timer: BlinkTimer::start(),
             },
             ..App::default()
         };
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
-            app.battle_state,
-            BattleState::DisplayMessage { .. }
+            app.battle_phase,
+            BattlePhase::DisplayMessage { .. }
         ));
     }
 
     #[test]
     fn confirm_in_display_message_returns_to_command_select() {
         let mut app = App {
-            battle_state: BattleState::DisplayMessage {
+            battle_phase: BattlePhase::DisplayMessage {
                 pending_events: VecDeque::default(),
                 messages: vec!["メッセージ".to_string()],
                 blink_timer: BlinkTimer::start(),
@@ -405,15 +405,15 @@ mod tests {
         };
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
-            app.battle_state,
-            BattleState::CommandSelect { .. }
+            app.battle_phase,
+            BattlePhase::CommandSelect { .. }
         ));
     }
 
     #[test]
     fn confirm_in_display_message_resets_cursor_position() {
         let mut app = App {
-            battle_state: BattleState::DisplayMessage {
+            battle_phase: BattlePhase::DisplayMessage {
                 pending_events: VecDeque::default(),
                 messages: vec!["メッセージ".to_string()],
                 blink_timer: BlinkTimer::start(),
@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn confirm_before_all_messages_shown_is_ignored() {
         let mut app = App {
-            battle_state: BattleState::DisplayMessage {
+            battle_phase: BattlePhase::DisplayMessage {
                 pending_events: VecDeque::from([BattleEvent::Message {
                     text: "つぎ".to_string(),
                     effect: None,
@@ -448,8 +448,8 @@ mod tests {
         };
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
-            app.battle_state,
-            BattleState::DisplayMessage { .. }
+            app.battle_phase,
+            BattlePhase::DisplayMessage { .. }
         ));
     }
 
@@ -457,7 +457,7 @@ mod tests {
     fn display_message_app(pending: Vec<BattleEvent>, messages: Vec<&str>) -> (App, Instant) {
         let base = Instant::now();
         let app = App {
-            battle_state: BattleState::DisplayMessage {
+            battle_phase: BattlePhase::DisplayMessage {
                 pending_events: VecDeque::from(pending),
                 messages: messages.into_iter().map(String::from).collect(),
                 blink_timer: BlinkTimer::start(),
@@ -471,8 +471,8 @@ mod tests {
 
     /// 表示済みの行と ▼ を表示するかを取り出す
     fn shown(app: &App) -> (Vec<String>, bool) {
-        match &app.battle_state {
-            BattleState::DisplayMessage {
+        match &app.battle_phase {
+            BattlePhase::DisplayMessage {
                 messages,
                 show_next,
                 ..
