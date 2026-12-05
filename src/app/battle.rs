@@ -1,12 +1,14 @@
+use super::BattleEvent;
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupId};
 use super::player::Player;
 use super::status::Vitals;
-use crate::app::BattleEvent;
 use std::collections::VecDeque;
+use std::iter::once;
 
 /// 行動対象を示す
 #[derive(Copy, Clone)]
 pub(super) enum Target {
+    Player,
     EnemyGroup(EnemyGroupId),
 }
 
@@ -35,6 +37,17 @@ pub(super) enum GameUnit {
 }
 
 impl GameUnit {
+    fn is_dead(self, player: &Player, enemy_groups: &[EnemyGroup]) -> bool {
+        match self {
+            GameUnit::Player => player.is_dead,
+            GameUnit::Enemy { .. } => {
+                self.enemy(enemy_groups)
+                    .expect("生成されたモンスターを指定するため、必ず存在する")
+                    .is_dead
+            }
+        }
+    }
+
     fn name(self, player: &Player, enemy_groups: &[EnemyGroup]) -> String {
         match self {
             GameUnit::Player => player.name.clone(),
@@ -126,12 +139,24 @@ impl TurnResolver {
         }
     }
 
-    fn push_event(&mut self, message: String, effect: Option<Effect>) {
+    fn has_events(&self) -> bool {
+        !self.battle_event_queue.is_empty()
+    }
+
+    fn push_message_event(&mut self, message: String, effect: Option<Effect>) {
         if let Some(effect) = &effect {
             apply(&mut self.player, &mut self.enemy_groups, effect);
         }
         self.battle_event_queue
             .push_back(BattleEvent::message(message, effect));
+    }
+
+    fn push_page_break_event(&mut self) {
+        self.battle_event_queue.push_back(BattleEvent::PageBreak);
+    }
+
+    fn is_dead(&self, unit: GameUnit) -> bool {
+        unit.is_dead(&self.player, &self.enemy_groups)
     }
 
     fn name(&self, unit: GameUnit) -> String {
@@ -150,13 +175,33 @@ pub(super) fn resolve_turn(
 ) -> VecDeque<BattleEvent> {
     let mut resolver = TurnResolver::new(player.clone(), enemy_groups.to_vec());
 
-    //TODO: 敵の行動を決定する
+    //TODO: 敵の行動を決定する、いまはたたかうだけ
+    let enemies_actions: Vec<GameAction> = enemy_groups
+        .iter()
+        .flat_map(|g| {
+            (0..g.enemies.len()).map(|idx| GameAction {
+                actor: GameUnit::Enemy {
+                    group_id: g.id,
+                    index: idx,
+                },
+                action_detail: ActionDetail::Attack(Target::Player),
+            })
+        })
+        .collect();
 
-    //TODO: 素早さ順に並び替える、今はプレイヤーのみとする
-    let actions: Vec<GameAction> = vec![player_game_action];
+    //TODO: 素早さ順に並び替える、今は単純につなぎ合わせただけ
+    let actions: Vec<GameAction> = once(player_game_action).chain(enemies_actions).collect();
 
     // それぞれの行動を適用する
     for action in actions {
+        if resolver.is_dead(action.actor) {
+            continue;
+        }
+
+        if resolver.has_events() {
+            resolver.push_page_break_event();
+        }
+
         match action.action_detail {
             ActionDetail::Attack(target) => resolve_attack(&mut resolver, action.actor, target),
         }
@@ -172,7 +217,7 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
         "{attacker_name}のこうげき！",
         attacker_name = resolver.name(actor)
     );
-    resolver.push_event(message, None);
+    resolver.push_message_event(message, None);
 
     // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
     // TODO: グループ攻撃・全体攻撃をどうするか？
@@ -185,12 +230,19 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
         unit: defender_unit,
         amount,
     };
-    let message = format!(
-        "{defender_name}に{damage}ポイントのダメージをあたえた！",
-        defender_name = resolver.name(defender_unit),
-        damage = amount,
-    );
-    resolver.push_event(message, Some(damage_effect));
+    let message = match defender_unit {
+        GameUnit::Player => format!(
+            "{defender_name}は{damage}ポイントのダメージをうけた！",
+            defender_name = resolver.name(defender_unit),
+            damage = amount,
+        ),
+        GameUnit::Enemy { .. } => format!(
+            "{defender_name}に{damage}ポイントのダメージをあたえた！",
+            defender_name = resolver.name(defender_unit),
+            damage = amount,
+        ),
+    };
+    resolver.push_message_event(message, Some(damage_effect));
 
     // 死亡判定
     if let Some(vitals) = resolver.vitals(defender_unit)
@@ -209,13 +261,14 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
                 defender_name = resolver.name(defender_unit)
             ),
         };
-        resolver.push_event(message, Some(defeat_effect));
+        resolver.push_message_event(message, Some(defeat_effect));
     }
 }
 
 #[must_use]
 fn find_defender_unit(target: Target, enemy_groups: &[EnemyGroup]) -> GameUnit {
     match target {
+        Target::Player => GameUnit::Player,
         Target::EnemyGroup(enemy_group_id) => GameUnit::Enemy {
             group_id: enemy_group_id,
             index: find_minimum_hp_enemy(enemy_groups, enemy_group_id),

@@ -22,6 +22,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
 
 const INITIAL_MESSAGE_INTERVAL: Duration = Duration::from_millis(200);
 const MESSAGE_INTERVAL: Duration = Duration::from_millis(400);
+const PAGE_BREAK_INTERVAL: Duration = Duration::from_millis(600);
 
 pub struct App {
     player: Player,
@@ -70,7 +71,10 @@ impl App {
                 let wait_time = if messages.is_empty() {
                     INITIAL_MESSAGE_INTERVAL
                 } else {
-                    MESSAGE_INTERVAL
+                    match pending_events.front() {
+                        Some(BattleEvent::Message { .. }) | None => MESSAGE_INTERVAL,
+                        Some(BattleEvent::PageBreak) => PAGE_BREAK_INTERVAL,
+                    }
                 };
                 if *show_next || now.duration_since(*last_shown_at) <= wait_time {
                     return;
@@ -538,7 +542,11 @@ mod tests {
             vec!["1行目", "2行目"],
         );
 
-        let cleared_at = base + MESSAGE_INTERVAL + ONE_MS;
+        // 次が改ページのときは、改ページ用の待ち時間が過ぎるまで消えない
+        app.update(base + PAGE_BREAK_INTERVAL);
+        assert_eq!(shown(&app).0, vec!["1行目", "2行目"]);
+
+        let cleared_at = base + PAGE_BREAK_INTERVAL + ONE_MS;
         app.update(cleared_at);
         assert_eq!(shown(&app).0, Vec::<String>::new());
 
