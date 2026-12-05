@@ -429,16 +429,7 @@ mod tests {
 
     #[test]
     fn confirm_in_display_message_returns_to_command_select() {
-        let mut app = App {
-            battle_phase: BattlePhase::DisplayBattleMessage {
-                pending_events: VecDeque::default(),
-                messages: vec!["メッセージ".to_string()],
-                blink_timer: BlinkTimer::start(),
-                show_next: true,
-                last_shown_at: Instant::now(),
-            },
-            ..App::default()
-        };
+        let mut app = all_messages_shown_app();
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
             app.battle_phase,
@@ -448,16 +439,7 @@ mod tests {
 
     #[test]
     fn confirm_in_display_message_moves_to_win_result_when_all_enemies_defeated() {
-        let mut app = App {
-            battle_phase: BattlePhase::DisplayBattleMessage {
-                pending_events: VecDeque::default(),
-                messages: vec!["メッセージ".to_string()],
-                blink_timer: BlinkTimer::start(),
-                show_next: true,
-                last_shown_at: Instant::now(),
-            },
-            ..App::default()
-        };
+        let mut app = all_messages_shown_app();
         for enemy in app.enemy_groups.iter_mut().flat_map(|g| &mut g.enemies) {
             enemy.is_dead = true;
         }
@@ -475,16 +457,7 @@ mod tests {
 
     #[test]
     fn confirm_in_display_message_moves_to_lose_result_when_player_defeated() {
-        let mut app = App {
-            battle_phase: BattlePhase::DisplayBattleMessage {
-                pending_events: VecDeque::default(),
-                messages: vec!["メッセージ".to_string()],
-                blink_timer: BlinkTimer::start(),
-                show_next: true,
-                last_shown_at: Instant::now(),
-            },
-            ..App::default()
-        };
+        let mut app = all_messages_shown_app();
         app.player.is_dead = true;
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
@@ -500,19 +473,10 @@ mod tests {
 
     #[test]
     fn confirm_in_display_message_resets_cursor_position() {
-        let mut app = App {
-            battle_phase: BattlePhase::DisplayBattleMessage {
-                pending_events: VecDeque::default(),
-                messages: vec!["メッセージ".to_string()],
-                blink_timer: BlinkTimer::start(),
-                show_next: true,
-                last_shown_at: Instant::now(),
-            },
-            cursor_position: CursorPosition {
-                command_position: 1,
-                enemy_group_position: 1,
-            },
-            ..App::default()
+        let mut app = all_messages_shown_app();
+        app.cursor_position = CursorPosition {
+            command_position: 1,
+            enemy_group_position: 1,
         };
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert_eq!(app.cursor_position.command_position, 0);
@@ -539,6 +503,20 @@ mod tests {
             app.battle_phase,
             BattlePhase::DisplayBattleMessage { .. }
         ));
+    }
+
+    /// メッセージをすべて表示し終え、▼ を出している App を作るヘルパー
+    fn all_messages_shown_app() -> App {
+        App {
+            battle_phase: BattlePhase::DisplayBattleMessage {
+                pending_events: VecDeque::default(),
+                messages: vec!["メッセージ".to_string()],
+                blink_timer: BlinkTimer::start(),
+                show_next: true,
+                last_shown_at: Instant::now(),
+            },
+            ..App::default()
+        }
     }
 
     /// メッセージ表示中の App を作るヘルパー。基準時刻 `base` を返り値でも返す
