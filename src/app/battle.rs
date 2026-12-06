@@ -1,7 +1,7 @@
 use super::BattleEvent;
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupId};
 use super::player::Player;
-use super::status::Vitals;
+use super::status::{Pool, Vitals};
 use std::collections::VecDeque;
 use std::iter::once;
 
@@ -85,6 +85,17 @@ impl GameUnit {
         }
     }
 
+    pub(super) fn hp_with_dead(
+        self,
+        player: &Player,
+        enemy_groups: &[EnemyGroup],
+    ) -> Option<(Pool, bool)> {
+        match self {
+            GameUnit::Player => Some((player.vitals.hp, player.is_dead)),
+            GameUnit::Enemy { .. } => self.enemy(enemy_groups).map(|e| (e.vitals.hp, e.is_dead)),
+        }
+    }
+
     fn vitals_mut<'a>(
         self,
         player: &'a mut Player,
@@ -118,6 +129,15 @@ pub(super) enum Effect {
     Damage { unit: GameUnit, amount: u32 },
     /// 撃破
     Defeat { unit: GameUnit },
+}
+
+impl Effect {
+    pub(super) fn target(&self) -> GameUnit {
+        match self {
+            Effect::Damage { unit, .. } => *unit,
+            Effect::Defeat { unit } => *unit,
+        }
+    }
 }
 
 /// プレイヤーと敵に効果を適用する

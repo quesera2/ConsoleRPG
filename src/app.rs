@@ -73,10 +73,18 @@ impl App {
     }
 
     fn update(&mut self, now: Instant) {
+        if let Some(effect) = self.advance_message(now) {
+            self.apply_effect(effect, now);
+        }
+    }
+
+    /// 戦闘メッセージを1行進め、Effect が存在した場合にそれを返す
+    /// メッセージ表示以外の BattlePhase では None を返す
+    fn advance_message(&mut self, now: Instant) -> Option<Effect> {
         match &mut self.battle_phase {
             BattlePhase::CommandSelect { .. }
             | BattlePhase::AttackEnemySelect { .. }
-            | BattlePhase::DisplayBattleResult { .. } => {}
+            | BattlePhase::DisplayBattleResult { .. } => None,
             BattlePhase::DisplayBattleMessage {
                 pending_events,
                 messages,
@@ -93,23 +101,54 @@ impl App {
                     }
                 };
                 if *show_next || now.duration_since(*last_shown_at) <= wait_time {
-                    return;
+                    return None;
                 }
                 match pending_events.pop_front() {
                     Some(BattleEvent::Message { text, effect }) => {
                         messages.push(text);
-                        if let Some(effect) = effect {
-                            apply(&mut self.player, &mut self.enemy_groups, &effect);
-                        }
                         *last_shown_at = now;
+                        effect
                     }
                     Some(BattleEvent::PageBreak) => {
                         messages.clear();
                         *last_shown_at = now;
+                        None
                     }
                     None => {
                         *show_next = true;
                         *blink_timer = BlinkTimer::start();
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_effect(&mut self, effect: Effect, now: Instant) {
+        let target = effect.target();
+
+        // Effect を反映する前後の状態を保持しておき、変化が起きたらその時間を保持する
+        let previous = target.hp_with_dead(&self.player, &self.enemy_groups);
+        apply(&mut self.player, &mut self.enemy_groups, &effect);
+        let after = target.hp_with_dead(&self.player, &self.enemy_groups);
+
+        let Some((previous_hp, previous_dead)) = previous else {
+            return;
+        };
+        let Some((after_hp, after_dead)) = after else {
+            return;
+        };
+        match target {
+            GameUnit::Player => {
+                //TODO: 味方がダメージを受けたときの処理を追加
+            }
+            GameUnit::Enemy { .. } => {
+                if let Some(display_state) = self.enemy_display_state.get_mut(&target) {
+                    if previous_hp != after_hp {
+                        display_state.record_hp_change(now);
+                    }
+                    if previous_dead != after_dead {
+                        display_state.record_dead(after_dead, now);
                     }
                 }
             }
