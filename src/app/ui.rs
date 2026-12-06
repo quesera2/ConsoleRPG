@@ -5,8 +5,15 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, LineGauge, Padding, Paragraph, Widget};
 
+const CRITICAL_COLOR: Color = Color::Indexed(221);
+const DEAD_COLOR: Color = Color::Indexed(203);
+
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        // 最初に領域全体を黒く塗りつぶす
+        let style = Style::default().fg(Color::White).bg(Color::Black);
+        buf.set_style(area, style);
+
         let [status_area, enemy_area, bottom_area] = Layout::vertical([
             Constraint::Length(4),
             Constraint::Fill(1),
@@ -14,6 +21,17 @@ impl Widget for &App {
         ])
         .areas(area);
 
+        // ステータスに応じて文字色を変更する
+        let fg_color = if self.player.is_dead {
+            DEAD_COLOR
+        } else if self.player.vitals.is_critical() {
+            CRITICAL_COLOR
+        } else {
+            Color::White
+        };
+        for window_area in [status_area, bottom_area] {
+            buf.set_style(window_area, style.fg(fg_color));
+        }
         self.render_status(status_area, buf);
         self.render_enemies(enemy_area, buf);
         match &self.battle_phase {

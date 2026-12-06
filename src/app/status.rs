@@ -32,12 +32,59 @@ pub(super) struct Vitals {
     pub(super) mp: Pool,
 }
 
+impl Vitals {
+    pub(super) fn is_critical(&self) -> bool {
+        f64::from(self.hp.current) <= f64::from(self.hp.max) / 4.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Pool;
+    use super::{Pool, Vitals};
 
     fn pool(current: u32, max: u32) -> Pool {
         Pool { current, max }
+    }
+
+    fn vitals_with_hp(current: u32, max: u32) -> Vitals {
+        Vitals {
+            hp: pool(current, max),
+            mp: Pool::full(0),
+        }
+    }
+
+    #[test]
+    fn full_hp_is_not_critical() {
+        assert!(!vitals_with_hp(30, 30).is_critical());
+    }
+
+    #[test]
+    fn hp_at_quarter_or_below_is_critical() {
+        // 30 / 4 = 7.5 なので 7 以下が瀕死
+        assert!(vitals_with_hp(7, 30).is_critical());
+    }
+
+    #[test]
+    fn hp_just_above_quarter_is_not_critical() {
+        assert!(!vitals_with_hp(8, 30).is_critical());
+    }
+
+    #[test]
+    fn hp_exactly_quarter_is_critical() {
+        assert!(vitals_with_hp(1, 4).is_critical());
+        assert!(!vitals_with_hp(2, 4).is_critical());
+    }
+
+    #[test]
+    fn small_max_hp_is_not_truncated() {
+        // 3 / 4 = 0.75。整数の割り算だと 0 に切り捨てられ、HP 0 以外は瀕死にならない
+        assert!(!vitals_with_hp(1, 3).is_critical());
+        assert!(vitals_with_hp(0, 3).is_critical());
+    }
+
+    #[test]
+    fn zero_hp_is_critical() {
+        assert!(vitals_with_hp(0, 30).is_critical());
     }
 
     #[test]
