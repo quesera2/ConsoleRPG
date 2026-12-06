@@ -134,8 +134,7 @@ pub(super) enum Effect {
 impl Effect {
     pub(super) fn target(&self) -> GameUnit {
         match self {
-            Effect::Damage { unit, .. } => *unit,
-            Effect::Defeat { unit } => *unit,
+            Effect::Damage { unit, .. } | Effect::Defeat { unit } => *unit,
         }
     }
 }

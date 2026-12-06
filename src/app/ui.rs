@@ -1,4 +1,10 @@
-use super::{App, BattlePhase, Command, battle::BattleResult, enemies::EnemyGroup};
+use super::{
+    App, BattlePhase, Command,
+    battle::{BattleResult, enemies_with_unit},
+    enemies::EnemyGroup,
+};
+use crate::app::battle::GameUnit;
+use crate::app::enemies::Enemy;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
@@ -106,10 +112,13 @@ impl App {
     }
 
     fn render_enemies(&self, area: Rect, buf: &mut Buffer) {
+        let enemies_and_unit: Vec<(GameUnit, &Enemy)> =
+            enemies_with_unit(&self.enemy_groups).collect();
+
         // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
-        let height = self
-            .all_enemies()
-            .map(|e| e.art().height())
+        let height = enemies_and_unit
+            .iter()
+            .map(|(_, e)| e.art().height())
             .max()
             .unwrap_or(0)
             + 2;
@@ -118,14 +127,15 @@ impl App {
             .areas(area);
         // 個体ごとに1スロット
         let slots = Layout::horizontal(
-            self.all_enemies()
-                .map(|e| Constraint::Length(e.art().width())),
+            enemies_and_unit
+                .iter()
+                .map(|(_, e)| Constraint::Length(e.art().width())),
         )
         .flex(Flex::Center)
         .spacing(4)
         .split(row);
 
-        for (&slot, enemy) in slots.iter().zip(self.all_enemies()) {
+        for (&slot, (unit, enemy)) in slots.iter().zip(enemies_and_unit) {
             if enemy.is_dead {
                 continue;
             }
@@ -137,8 +147,13 @@ impl App {
             ])
             .areas(slot);
 
+            let enemy_display_state = self
+                .enemy_display_states
+                .get(&unit)
+                .expect("敵と同時に表示用状態を作成しているため必ず存在する");
+
             LineGauge::default()
-                .ratio(f64::from(enemy.vitals.hp.current) / f64::from(enemy.vitals.hp.max))
+                .ratio(enemy_display_state.displayed_hp_ratio(enemy.vitals.hp.max))
                 .label("")
                 .filled_style(Style::new().fg(Color::Green))
                 .unfilled_style(Style::new().fg(Color::DarkGray))

@@ -13,7 +13,7 @@ use battle::{
 };
 use crossterm::event;
 use display_state::{EnemyDisplayState, PlayerDisplayState};
-use enemies::{Enemy, EnemyGroup, create_enemy_groups};
+use enemies::{EnemyGroup, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
@@ -34,7 +34,7 @@ pub struct App {
     enemy_groups: Vec<EnemyGroup>,
     battle_phase: BattlePhase,
     player_display_state: PlayerDisplayState,
-    enemy_display_state: HashMap<GameUnit, EnemyDisplayState>,
+    enemy_display_states: HashMap<GameUnit, EnemyDisplayState>,
     // 終了フラグ
     should_quit: bool,
     cursor_position: CursorPosition,
@@ -43,7 +43,7 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         let enemy_groups = create_enemy_groups();
-        let enemy_display_state = enemies_with_unit(&enemy_groups)
+        let enemy_display_states = enemies_with_unit(&enemy_groups)
             .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
             .collect();
 
@@ -51,7 +51,7 @@ impl Default for App {
             player: Player::new("ゆうしゃ".to_string(), 30, 10),
             enemy_groups,
             player_display_state: PlayerDisplayState {},
-            enemy_display_state,
+            enemy_display_states,
             battle_phase: BattlePhase::CommandSelect {
                 blink_timer: BlinkTimer::start(),
             },
@@ -78,9 +78,11 @@ impl App {
         }
 
         for (unit, enemy) in enemies_with_unit(&self.enemy_groups) {
-            let Some(display_state) = self.enemy_display_state.get_mut(&unit) else {
-                continue;
-            };
+            let display_state = self
+                .enemy_display_states
+                .get_mut(&unit)
+                .expect("敵と同時に表示用状態を作成しているため必ず存在する");
+
             display_state.update_displayed_hp(enemy.vitals.hp.current, now);
         }
     }
@@ -150,7 +152,7 @@ impl App {
                 //TODO: 味方がダメージを受けたときの処理を追加
             }
             GameUnit::Enemy { .. } => {
-                if let Some(display_state) = self.enemy_display_state.get_mut(&target) {
+                if let Some(display_state) = self.enemy_display_states.get_mut(&target) {
                     if previous_hp != after_hp {
                         display_state.record_hp_change(now);
                     }
@@ -165,11 +167,6 @@ impl App {
     fn draw(&self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         terminal.draw(|frame| frame.render_widget(self, frame.area()))?;
         Ok(())
-    }
-
-    // 全グループの全個体を、グループ順・グループ内の順に並べる
-    fn all_enemies(&self) -> impl Iterator<Item = &Enemy> {
-        self.enemy_groups.iter().flat_map(|g| g.enemies.iter())
     }
 
     fn active_enemy_groups(&self) -> Vec<&EnemyGroup> {

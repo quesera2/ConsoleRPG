@@ -7,7 +7,7 @@ pub(super) struct PlayerDisplayState {}
 
 pub(super) struct EnemyDisplayState {
     from_hp: u32,
-    pub(super) displayed_hp: u32,
+    displayed_hp: u32,
     last_hp_changed_at: Option<Instant>,
     dead_at: Option<Instant>,
 }
@@ -45,6 +45,14 @@ impl EnemyDisplayState {
             .min(1.0);
 
         self.displayed_hp = lerp(self.from_hp, to_hp, progress);
+    }
+
+    pub(super) fn displayed_hp_ratio(&self, max_hp: u32) -> f64 {
+        if max_hp == 0 {
+            0.0
+        } else {
+            (f64::from(self.displayed_hp) / f64::from(max_hp)).clamp(0.0, 1.0)
+        }
     }
 }
 
