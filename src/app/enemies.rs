@@ -79,7 +79,7 @@ pub(super) struct Enemy {
     pub(super) is_dead: bool,
 }
 
-#[derive(Copy, Clone, Eq, PartialEq)]
+#[derive(Copy, Clone, Hash, Eq, PartialEq)]
 pub(super) struct EnemyGroupId(pub(super) u8);
 
 #[derive(Clone, Eq, PartialEq)]

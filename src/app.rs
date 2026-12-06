@@ -1,4 +1,5 @@
 mod battle;
+mod display_state;
 mod enemies;
 mod input;
 mod player;
@@ -8,14 +9,15 @@ mod ui;
 
 use battle::{
     ActionDetail, BattleResult, Effect, GameAction, GameUnit, Target, apply, check_battle_result,
-    resolve_turn,
+    enemies_with_unit, resolve_turn,
 };
 use crossterm::event;
+use display_state::{EnemyDisplayState, PlayerDisplayState};
 use enemies::{Enemy, EnemyGroup, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
 use timer::BlinkTimer;
@@ -31,6 +33,8 @@ pub struct App {
     player: Player,
     enemy_groups: Vec<EnemyGroup>,
     battle_phase: BattlePhase,
+    player_display_state: PlayerDisplayState,
+    enemy_display_state: HashMap<GameUnit, EnemyDisplayState>,
     // 終了フラグ
     should_quit: bool,
     cursor_position: CursorPosition,
@@ -38,9 +42,16 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
+        let enemy_groups = create_enemy_groups();
+        let enemy_display_state = enemies_with_unit(&enemy_groups)
+            .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
+            .collect();
+
         Self {
             player: Player::new("ゆうしゃ".to_string(), 30, 10),
-            enemy_groups: create_enemy_groups(),
+            enemy_groups,
+            player_display_state: PlayerDisplayState {},
+            enemy_display_state,
             battle_phase: BattlePhase::CommandSelect {
                 blink_timer: BlinkTimer::start(),
             },

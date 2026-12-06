@@ -26,7 +26,7 @@ pub(super) struct GameAction {
 }
 
 /// 行動の主体・対象を示す
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Hash, PartialEq, Eq)]
 pub(super) enum GameUnit {
     Player,
     /// 敵のグループIDとグループ内部のインデックス
@@ -95,6 +95,21 @@ impl GameUnit {
             GameUnit::Enemy { .. } => self.enemy_mut(enemy_groups).map(|e| &mut e.vitals),
         }
     }
+}
+
+// 全グループの全個体を、GameUnitとEnemyの組にして返す
+pub(super) fn enemies_with_unit(
+    enemy_groups: &[EnemyGroup],
+) -> impl Iterator<Item = (GameUnit, &Enemy)> {
+    enemy_groups.iter().flat_map(|g| {
+        g.enemies.iter().enumerate().map(|(idx, e)| {
+            let unit = GameUnit::Enemy {
+                group_id: g.id,
+                index: idx,
+            };
+            (unit, e)
+        })
+    })
 }
 
 /// 戦闘メッセージに付与する効果
@@ -203,16 +218,10 @@ pub(super) fn resolve_turn(
     let mut resolver = TurnResolver::new(player.clone(), enemy_groups.to_vec());
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
-    let enemies_actions: Vec<GameAction> = enemy_groups
-        .iter()
-        .flat_map(|g| {
-            (0..g.enemies.len()).map(|idx| GameAction {
-                actor: GameUnit::Enemy {
-                    group_id: g.id,
-                    index: idx,
-                },
-                action_detail: ActionDetail::Attack(Target::Player),
-            })
+    let enemies_actions: Vec<GameAction> = enemies_with_unit(enemy_groups)
+        .map(|(u, _)| GameAction {
+            actor: u,
+            action_detail: ActionDetail::Attack(Target::Player),
         })
         .collect();
 
