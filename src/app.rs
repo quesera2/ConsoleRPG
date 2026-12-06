@@ -76,6 +76,13 @@ impl App {
         if let Some(effect) = self.advance_message(now) {
             self.apply_effect(effect, now);
         }
+
+        for (unit, enemy) in enemies_with_unit(&self.enemy_groups) {
+            let Some(display_state) = self.enemy_display_state.get_mut(&unit) else {
+                continue;
+            };
+            display_state.update_displayed_hp(enemy.vitals.hp.current, now);
+        }
     }
 
     /// 戦闘メッセージを1行進め、Effect が存在した場合にそれを返す
