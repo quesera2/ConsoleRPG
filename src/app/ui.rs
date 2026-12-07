@@ -7,12 +7,15 @@ use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, LineGauge, Padding, Paragraph, Widget};
+use std::time::Instant;
 
 const CRITICAL_COLOR: Color = Color::Indexed(221);
 const DEAD_COLOR: Color = Color::Indexed(203);
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let now = Instant::now();
+
         // 最初に領域全体を黒く塗りつぶす
         let style = Style::default().fg(Color::White).bg(Color::Black);
         buf.set_style(area, style);
@@ -36,7 +39,7 @@ impl Widget for &App {
             buf.set_style(window_area, style.fg(fg_color));
         }
         self.render_status(status_area, buf);
-        self.render_enemies(enemy_area, buf);
+        self.render_enemies(enemy_area, now, buf);
         match &self.battle_phase {
             BattlePhase::CommandSelect { blink_timer } => {
                 render_command(
@@ -108,7 +111,7 @@ impl App {
             .render(Rect { width, ..area }, buf);
     }
 
-    fn render_enemies(&self, area: Rect, buf: &mut Buffer) {
+    fn render_enemies(&self, area: Rect, now: Instant, buf: &mut Buffer) {
         let enemies_and_unit: Vec<(GameUnit, &Enemy)> =
             self.enemy_groups.enemies_with_unit().collect();
 
@@ -154,11 +157,13 @@ impl App {
                 .render(gauge_area, buf);
 
             // 背の低い敵も足元が揃うように、アートを下端に寄せる
-            let art = enemy.art();
-            let [art_area] = Layout::vertical([Constraint::Length(art.height())])
-                .flex(Flex::End)
-                .areas(body_area);
-            Paragraph::new(art.lines).render(art_area, buf);
+            if enemy_display_state.is_art_visible(now) {
+                let art = enemy.art();
+                let [art_area] = Layout::vertical([Constraint::Length(art.height())])
+                    .flex(Flex::End)
+                    .areas(body_area);
+                Paragraph::new(art.lines).render(art_area, buf);
+            }
         }
     }
 }

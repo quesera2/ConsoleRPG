@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const GAUGE_ANIMATION_DURATION: Duration = Duration::from_millis(500);
+/// 2フレームごとに点滅
+const BLINK_DURATION: Duration = Duration::from_millis(66);
+const TOTAL_DAMAGE_BLINK_DURATION: Duration = BLINK_DURATION.saturating_mul(4);
 
 // TODO: どういう実装にするかまだ決めていない
 pub(super) struct PlayerDisplayState {}
@@ -62,6 +65,26 @@ impl EnemyDisplayState {
         // 敵のHPが0になるまでは削除しない
         self.displayed_hp != 0
     }
+
+    /// 敵アートを表示するかどうか（ダメージ時の点滅などで消える）
+    pub(super) fn is_art_visible(&self, now: Instant) -> bool {
+        match self.hp_changed_reason {
+            Some(HpChangedReason::Damage) => {
+                let Some(last_hp_changed_at) = self.last_hp_changed_at else {
+                    return true;
+                };
+
+                let elapsed = now.duration_since(last_hp_changed_at);
+                if elapsed < TOTAL_DAMAGE_BLINK_DURATION {
+                    let phase = elapsed.div_duration_f64(BLINK_DURATION) as u16;
+                    !phase.is_multiple_of(2)
+                } else {
+                    true
+                }
+            }
+            Some(HpChangedReason::Heal) | None => true,
+        }
+    }
 }
 
 pub(super) trait EnemyDisplayStatesExt {
@@ -101,7 +124,10 @@ fn lerp(from: u32, to: u32, t: f64) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{EnemyDisplayState, GAUGE_ANIMATION_DURATION, HpChangedReason};
+    use super::{
+        BLINK_DURATION, EnemyDisplayState, GAUGE_ANIMATION_DURATION, HpChangedReason,
+        TOTAL_DAMAGE_BLINK_DURATION,
+    };
     use std::time::{Duration, Instant};
 
     const HALF: Duration = Duration::from_millis(250);
@@ -260,5 +286,55 @@ mod tests {
         state.update_displayed_hp(0, start + GAUGE_ANIMATION_DURATION);
 
         assert!(!state.is_visible(), "ゲージが 0 になったら表示しない");
+    }
+
+    #[test]
+    fn art_is_visible_without_any_change() {
+        let state = EnemyDisplayState::new(30);
+
+        assert!(state.is_art_visible(Instant::now()));
+    }
+
+    #[test]
+    fn art_is_hidden_right_after_damage() {
+        let start = Instant::now();
+        let state = changed_state(30, HpChangedReason::Damage, start);
+
+        assert!(!state.is_art_visible(start), "点滅は消えるところから始まる");
+    }
+
+    #[test]
+    fn art_is_visible_in_second_blink_phase() {
+        let start = Instant::now();
+        let state = changed_state(30, HpChangedReason::Damage, start);
+
+        assert!(state.is_art_visible(start + BLINK_DURATION));
+    }
+
+    #[test]
+    fn art_is_hidden_in_third_blink_phase() {
+        let start = Instant::now();
+        let state = changed_state(30, HpChangedReason::Damage, start);
+
+        assert!(!state.is_art_visible(start + BLINK_DURATION * 2));
+    }
+
+    #[test]
+    fn art_is_visible_after_blink_ends() {
+        let start = Instant::now();
+        let state = changed_state(30, HpChangedReason::Damage, start);
+
+        assert!(
+            state.is_art_visible(start + TOTAL_DAMAGE_BLINK_DURATION),
+            "点滅期間がちょうど終わった瞬間から表示する"
+        );
+    }
+
+    #[test]
+    fn art_is_visible_right_after_heal() {
+        let start = Instant::now();
+        let state = changed_state(10, HpChangedReason::Heal, start);
+
+        assert!(state.is_art_visible(start), "回復では点滅しない");
     }
 }
