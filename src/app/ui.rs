@@ -1,6 +1,7 @@
-use super::{App, BattlePhase, Command, battle::BattleResult, enemies::EnemyGroup};
-use crate::app::battle::GameUnit;
-use crate::app::enemies::{Enemy, EnemyGroupExt};
+use super::battle::{BattleResult, GameUnit};
+use super::display_state::EnemyDisplayStatesExt;
+use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt};
+use super::{App, BattlePhase, Command};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
@@ -143,10 +144,7 @@ impl App {
             ])
             .areas(slot);
 
-            let enemy_display_state = self
-                .enemy_display_states
-                .get(&unit)
-                .expect("敵と同時に表示用状態を作成しているため必ず存在する");
+            let enemy_display_state = self.enemy_display_states.state(unit);
 
             LineGauge::default()
                 .ratio(enemy_display_state.displayed_hp_ratio(enemy.vitals.hp.max))

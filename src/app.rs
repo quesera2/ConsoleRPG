@@ -12,7 +12,7 @@ use battle::{
     resolve_turn,
 };
 use crossterm::event;
-use display_state::{EnemyDisplayState, PlayerDisplayState};
+use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PlayerDisplayState};
 use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
@@ -79,10 +79,7 @@ impl App {
         }
 
         for (unit, enemy) in self.enemy_groups.enemies_with_unit() {
-            let display_state = self
-                .enemy_display_states
-                .get_mut(&unit)
-                .expect("敵と同時に表示用状態を作成しているため必ず存在する");
+            let display_state = self.enemy_display_states.state_mut(unit);
 
             display_state.update_displayed_hp(enemy.vitals.hp.current, now);
         }
@@ -153,13 +150,12 @@ impl App {
                 //TODO: 味方がダメージを受けたときの処理を追加
             }
             GameUnit::Enemy { .. } => {
-                if let Some(display_state) = self.enemy_display_states.get_mut(&target) {
-                    if previous_hp != after_hp {
-                        display_state.record_hp_change(now);
-                    }
-                    if previous_dead != after_dead {
-                        display_state.record_dead(after_dead, now);
-                    }
+                let display_state = self.enemy_display_states.state_mut(target);
+                if previous_hp != after_hp {
+                    display_state.record_hp_change(now);
+                }
+                if previous_dead != after_dead {
+                    display_state.record_dead(after_dead, now);
                 }
             }
         }

@@ -1,3 +1,5 @@
+use super::battle::GameUnit;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const GAUGE_ANIMATION_DURATION: Duration = Duration::from_millis(500);
@@ -53,6 +55,34 @@ impl EnemyDisplayState {
         } else {
             (f64::from(self.displayed_hp) / f64::from(max_hp)).clamp(0.0, 1.0)
         }
+    }
+}
+
+pub(super) trait EnemyDisplayStatesExt {
+    /// 敵に対応する表示状態を返す
+    ///
+    /// # Panics
+    ///
+    /// `unit` に対応する表示状態が存在しない場合
+    fn state(&self, unit: GameUnit) -> &EnemyDisplayState;
+
+    /// 敵に対応する可変の表示状態を返す
+    ///
+    /// # Panics
+    ///
+    /// `unit` に対応する表示状態が存在しない場合
+    fn state_mut(&mut self, unit: GameUnit) -> &mut EnemyDisplayState;
+}
+
+impl EnemyDisplayStatesExt for HashMap<GameUnit, EnemyDisplayState> {
+    fn state(&self, unit: GameUnit) -> &EnemyDisplayState {
+        self.get(&unit)
+            .expect("敵と同時に表示用状態を作成しているため必ず存在する")
+    }
+
+    fn state_mut(&mut self, unit: GameUnit) -> &mut EnemyDisplayState {
+        self.get_mut(&unit)
+            .expect("敵と同時に表示用状態を作成しているため必ず存在する")
     }
 }
 

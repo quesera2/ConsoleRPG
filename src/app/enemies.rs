@@ -1,5 +1,5 @@
+use super::battle::GameUnit;
 use super::status::{Pool, Vitals};
-use crate::app::battle::GameUnit;
 use ratatui::text::Line;
 
 // 敵の見た目。各行の表示幅をそろえておく
