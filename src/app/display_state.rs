@@ -11,7 +11,6 @@ pub(super) struct EnemyDisplayState {
     from_hp: u32,
     displayed_hp: u32,
     last_hp_changed_at: Option<Instant>,
-    dead_at: Option<Instant>,
 }
 
 impl EnemyDisplayState {
@@ -20,18 +19,12 @@ impl EnemyDisplayState {
             from_hp: hp,
             displayed_hp: hp,
             last_hp_changed_at: None,
-            dead_at: None,
         }
     }
 
     pub(super) fn record_hp_change(&mut self, changed_at: Instant) {
         self.from_hp = self.displayed_hp;
         self.last_hp_changed_at = Some(changed_at);
-    }
-
-    pub(super) fn record_dead(&mut self, after_dead: bool, changed_at: Instant) {
-        // 敵が復活した場合は死亡時間をリセットする
-        self.dead_at = after_dead.then_some(changed_at);
     }
 
     pub(super) fn update_displayed_hp(&mut self, to_hp: u32, now: Instant) {
@@ -55,6 +48,11 @@ impl EnemyDisplayState {
         } else {
             (f64::from(self.displayed_hp) / f64::from(max_hp)).clamp(0.0, 1.0)
         }
+    }
+
+    pub(super) fn is_visible(&self) -> bool {
+        // 敵のHPが0になるまでは削除しない
+        self.displayed_hp != 0
     }
 }
 
@@ -224,5 +222,31 @@ mod tests {
             state.displayed_hp, 27,
             "25 から 28 へ半分進んで 26.5 → 四捨五入で 27"
         );
+    }
+
+    #[test]
+    fn alive_enemy_is_visible() {
+        let state = EnemyDisplayState::new(15);
+
+        assert!(state.is_visible());
+    }
+
+    #[test]
+    fn defeated_enemy_is_visible_while_gauge_is_decreasing() {
+        // 15 → 0 のアニメーション途中（表示 8）
+        let start = Instant::now();
+        let mut state = changed_state(15, start);
+        state.update_displayed_hp(0, start + HALF);
+
+        assert!(state.is_visible(), "ゲージが残っている間は表示する");
+    }
+
+    #[test]
+    fn defeated_enemy_is_invisible_after_gauge_reaches_zero() {
+        let start = Instant::now();
+        let mut state = changed_state(15, start);
+        state.update_displayed_hp(0, start + GAUGE_ANIMATION_DURATION);
+
+        assert!(!state.is_visible(), "ゲージが 0 になったら表示しない");
     }
 }

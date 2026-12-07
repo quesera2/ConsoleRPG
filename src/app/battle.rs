@@ -85,15 +85,8 @@ impl GameUnit {
         }
     }
 
-    pub(super) fn hp_with_dead(
-        self,
-        player: &Player,
-        enemy_groups: &[EnemyGroup],
-    ) -> Option<(Pool, bool)> {
-        match self {
-            GameUnit::Player => Some((player.vitals.hp, player.is_dead)),
-            GameUnit::Enemy { .. } => self.enemy(enemy_groups).map(|e| (e.vitals.hp, e.is_dead)),
-        }
+    pub(super) fn hp(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Option<Pool> {
+        self.vitals(player, enemy_groups).map(|v| v.hp)
     }
 
     fn vitals_mut<'a>(

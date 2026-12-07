@@ -133,7 +133,9 @@ impl App {
         .split(row);
 
         for (&slot, (unit, enemy)) in slots.iter().zip(enemies_and_unit) {
-            if enemy.is_dead {
+            let enemy_display_state = self.enemy_display_states.state(unit);
+
+            if !enemy_display_state.is_visible() {
                 continue;
             }
 
@@ -143,8 +145,6 @@ impl App {
                 Constraint::Fill(1),
             ])
             .areas(slot);
-
-            let enemy_display_state = self.enemy_display_states.state(unit);
 
             LineGauge::default()
                 .ratio(enemy_display_state.displayed_hp_ratio(enemy.vitals.hp.max))

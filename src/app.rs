@@ -135,14 +135,14 @@ impl App {
         let target = effect.target();
 
         // Effect を反映する前後の状態を保持しておき、変化が起きたらその時間を保持する
-        let previous = target.hp_with_dead(&self.player, &self.enemy_groups);
+        let previous_hp = target.hp(&self.player, &self.enemy_groups);
         apply(&mut self.player, &mut self.enemy_groups, &effect);
-        let after = target.hp_with_dead(&self.player, &self.enemy_groups);
+        let after_hp = target.hp(&self.player, &self.enemy_groups);
 
-        let Some((previous_hp, previous_dead)) = previous else {
+        let Some(previous_hp) = previous_hp else {
             return;
         };
-        let Some((after_hp, after_dead)) = after else {
+        let Some(after_hp) = after_hp else {
             return;
         };
         match target {
@@ -153,9 +153,6 @@ impl App {
                 let display_state = self.enemy_display_states.state_mut(target);
                 if previous_hp != after_hp {
                     display_state.record_hp_change(now);
-                }
-                if previous_dead != after_dead {
-                    display_state.record_dead(after_dead, now);
                 }
             }
         }
