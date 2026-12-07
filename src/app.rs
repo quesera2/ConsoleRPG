@@ -17,6 +17,7 @@ use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
+use status::HpChangedReason;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
@@ -145,14 +146,15 @@ impl App {
         let Some(after_hp) = after_hp else {
             return;
         };
+        let reason = HpChangedReason::between(previous_hp.current, after_hp.current);
         match target {
             GameUnit::Player => {
                 //TODO: 味方がダメージを受けたときの処理を追加
             }
             GameUnit::Enemy { .. } => {
                 let display_state = self.enemy_display_states.state_mut(target);
-                if previous_hp != after_hp {
-                    display_state.record_hp_change(now);
+                if let Some(reason) = reason {
+                    display_state.record_hp_change(reason, now);
                 }
             }
         }

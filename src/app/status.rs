@@ -38,9 +38,27 @@ impl Vitals {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum HpChangedReason {
+    Heal,
+    Damage,
+}
+
+impl HpChangedReason {
+    pub(super) fn between(previous: u32, after: u32) -> Option<HpChangedReason> {
+        if after < previous {
+            Some(HpChangedReason::Damage)
+        } else if after > previous {
+            Some(HpChangedReason::Heal)
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Pool, Vitals};
+    use super::{HpChangedReason, Pool, Vitals};
 
     fn pool(current: u32, max: u32) -> Pool {
         Pool { current, max }
@@ -127,6 +145,35 @@ mod tests {
         assert_eq!(
             pool(10, u32::MAX).increase(u32::MAX),
             pool(u32::MAX, u32::MAX)
+        );
+    }
+
+    #[test]
+    fn decreased_hp_is_damage() {
+        assert_eq!(
+            HpChangedReason::between(20, 10),
+            Some(HpChangedReason::Damage)
+        );
+    }
+
+    #[test]
+    fn increased_hp_is_heal() {
+        assert_eq!(
+            HpChangedReason::between(10, 20),
+            Some(HpChangedReason::Heal)
+        );
+    }
+
+    #[test]
+    fn unchanged_hp_is_none() {
+        assert_eq!(HpChangedReason::between(10, 10), None);
+    }
+
+    #[test]
+    fn decrease_to_zero_is_damage() {
+        assert_eq!(
+            HpChangedReason::between(10, 0),
+            Some(HpChangedReason::Damage)
         );
     }
 }
