@@ -1,4 +1,5 @@
 use super::status::{Pool, Vitals};
+use crate::app::battle::GameUnit;
 use ratatui::text::Line;
 
 // 敵の見た目。各行の表示幅をそろえておく
@@ -104,6 +105,25 @@ impl EnemyGroup {
             .enemy_type
             .data()
             .name
+    }
+}
+
+// 全グループの全個体を、GameUnitとEnemyの組にして返す
+pub(super) trait EnemyGroupExt {
+    fn enemies_with_unit(&self) -> impl Iterator<Item = (GameUnit, &Enemy)>;
+}
+
+impl EnemyGroupExt for [EnemyGroup] {
+    fn enemies_with_unit(&self) -> impl Iterator<Item = (GameUnit, &Enemy)> {
+        self.iter().flat_map(|g| {
+            g.enemies.iter().enumerate().map(|(idx, e)| {
+                let unit = GameUnit::Enemy {
+                    group_id: g.id,
+                    index: idx,
+                };
+                (unit, e)
+            })
+        })
     }
 }
 

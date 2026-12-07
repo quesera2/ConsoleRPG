@@ -9,11 +9,11 @@ mod ui;
 
 use battle::{
     ActionDetail, BattleResult, Effect, GameAction, GameUnit, Target, apply, check_battle_result,
-    enemies_with_unit, resolve_turn,
+    resolve_turn,
 };
 use crossterm::event;
 use display_state::{EnemyDisplayState, PlayerDisplayState};
-use enemies::{EnemyGroup, create_enemy_groups};
+use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
 use ratatui::DefaultTerminal;
@@ -43,7 +43,8 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         let enemy_groups = create_enemy_groups();
-        let enemy_display_states = enemies_with_unit(&enemy_groups)
+        let enemy_display_states = enemy_groups
+            .enemies_with_unit()
             .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
             .collect();
 
@@ -77,7 +78,7 @@ impl App {
             self.apply_effect(effect, now);
         }
 
-        for (unit, enemy) in enemies_with_unit(&self.enemy_groups) {
+        for (unit, enemy) in self.enemy_groups.enemies_with_unit() {
             let display_state = self
                 .enemy_display_states
                 .get_mut(&unit)

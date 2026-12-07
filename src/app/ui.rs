@@ -1,10 +1,6 @@
-use super::{
-    App, BattlePhase, Command,
-    battle::{BattleResult, enemies_with_unit},
-    enemies::EnemyGroup,
-};
+use super::{App, BattlePhase, Command, battle::BattleResult, enemies::EnemyGroup};
 use crate::app::battle::GameUnit;
-use crate::app::enemies::Enemy;
+use crate::app::enemies::{Enemy, EnemyGroupExt};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style};
@@ -113,7 +109,7 @@ impl App {
 
     fn render_enemies(&self, area: Rect, buf: &mut Buffer) {
         let enemies_and_unit: Vec<(GameUnit, &Enemy)> =
-            enemies_with_unit(&self.enemy_groups).collect();
+            self.enemy_groups.enemies_with_unit().collect();
 
         // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
         let height = enemies_and_unit

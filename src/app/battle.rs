@@ -1,5 +1,5 @@
 use super::BattleEvent;
-use super::enemies::{Enemy, EnemyGroup, EnemyGroupId};
+use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt, EnemyGroupId};
 use super::player::Player;
 use super::status::{Pool, Vitals};
 use std::collections::VecDeque;
@@ -106,21 +106,6 @@ impl GameUnit {
             GameUnit::Enemy { .. } => self.enemy_mut(enemy_groups).map(|e| &mut e.vitals),
         }
     }
-}
-
-// 全グループの全個体を、GameUnitとEnemyの組にして返す
-pub(super) fn enemies_with_unit(
-    enemy_groups: &[EnemyGroup],
-) -> impl Iterator<Item = (GameUnit, &Enemy)> {
-    enemy_groups.iter().flat_map(|g| {
-        g.enemies.iter().enumerate().map(|(idx, e)| {
-            let unit = GameUnit::Enemy {
-                group_id: g.id,
-                index: idx,
-            };
-            (unit, e)
-        })
-    })
 }
 
 /// 戦闘メッセージに付与する効果
@@ -237,7 +222,8 @@ pub(super) fn resolve_turn(
     let mut resolver = TurnResolver::new(player.clone(), enemy_groups.to_vec());
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
-    let enemies_actions: Vec<GameAction> = enemies_with_unit(enemy_groups)
+    let enemies_actions: Vec<GameAction> = enemy_groups
+        .enemies_with_unit()
         .map(|(u, _)| GameAction {
             actor: u,
             action_detail: ActionDetail::Attack(Target::Player),
