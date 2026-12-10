@@ -8,8 +8,28 @@ const GAUGE_ANIMATION_DURATION: Duration = Duration::from_millis(500);
 const BLINK_DURATION: Duration = Duration::from_millis(66);
 const TOTAL_DAMAGE_BLINK_DURATION: Duration = BLINK_DURATION.saturating_mul(4);
 
-// TODO: どういう実装にするかまだ決めていない
-pub(super) struct PlayerDisplayState {}
+pub(super) struct PartyDisplayState {
+    last_hp_changed_at: Option<Instant>,
+    hp_changed_reason: Option<HpChangedReason>,
+}
+
+impl PartyDisplayState {
+    pub(super) fn new() -> Self {
+        Self {
+            last_hp_changed_at: None,
+            hp_changed_reason: None,
+        }
+    }
+
+    pub(super) fn record_hp_change(
+        &mut self,
+        hp_changed_reason: HpChangedReason,
+        changed_at: Instant,
+    ) {
+        self.hp_changed_reason = Some(hp_changed_reason);
+        self.last_hp_changed_at = Some(changed_at);
+    }
+}
 
 pub(super) struct EnemyDisplayState {
     from_hp: u32,

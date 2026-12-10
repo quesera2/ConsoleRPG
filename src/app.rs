@@ -12,7 +12,7 @@ use battle::{
     resolve_turn,
 };
 use crossterm::event;
-use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PlayerDisplayState};
+use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::Player;
@@ -34,7 +34,7 @@ pub struct App {
     player: Player,
     enemy_groups: Vec<EnemyGroup>,
     battle_phase: BattlePhase,
-    player_display_state: PlayerDisplayState,
+    party_display_state: PartyDisplayState,
     enemy_display_states: HashMap<GameUnit, EnemyDisplayState>,
     // 終了フラグ
     should_quit: bool,
@@ -52,7 +52,7 @@ impl Default for App {
         Self {
             player: Player::new("ゆうしゃ".to_string(), 30, 10),
             enemy_groups,
-            player_display_state: PlayerDisplayState {},
+            party_display_state: PartyDisplayState::new(),
             enemy_display_states,
             battle_phase: BattlePhase::CommandSelect {
                 blink_timer: BlinkTimer::start(),
@@ -147,13 +147,13 @@ impl App {
             return;
         };
         let reason = HpChangedReason::between(previous_hp.current, after_hp.current);
-        match target {
-            GameUnit::Player => {
-                //TODO: 味方がダメージを受けたときの処理を追加
-            }
-            GameUnit::Enemy { .. } => {
-                let display_state = self.enemy_display_states.state_mut(target);
-                if let Some(reason) = reason {
+        if let Some(reason) = reason {
+            match target {
+                GameUnit::Player => {
+                    self.party_display_state.record_hp_change(reason, now);
+                }
+                GameUnit::Enemy { .. } => {
+                    let display_state = self.enemy_display_states.state_mut(target);
                     display_state.record_hp_change(reason, now);
                 }
             }
