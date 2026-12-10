@@ -1,5 +1,6 @@
 use super::battle::GameUnit;
 use super::status::HpChangedReason;
+use ratatui::layout::Offset;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -7,6 +8,30 @@ const GAUGE_ANIMATION_DURATION: Duration = Duration::from_millis(500);
 /// 2フレームごとに点滅
 const BLINK_DURATION: Duration = Duration::from_millis(66);
 const TOTAL_DAMAGE_BLINK_DURATION: Duration = BLINK_DURATION.saturating_mul(4);
+
+/// 揺れの1区間の長さ（約1フレーム）
+const SHAKE_INTERVAL: Duration = Duration::from_millis(33);
+/// 揺れ幅の最大値 (x, y)。描画側はこの分だけ画面の外周に余白を取る
+pub(super) const MAX_SHAKE_OFFSET: (u16, u16) = (2, 1);
+/// ダメージを受けたときのゆれの区間ごとのずれ量
+/// 各値は [`MAX_SHAKE_OFFSET`] 以内にすること。範囲を過ぎたら [`NO_SHAKE_OFFSET`]
+const SHAKE_OFFSETS: &[Offset] = &[
+    Offset::new(2, 1),
+    Offset::new(2, 1),
+    Offset::new(-2, -1),
+    Offset::new(-2, -1),
+    Offset::new(2, 0),
+    Offset::new(2, 0),
+    Offset::new(-2, 1),
+    Offset::new(1, -1),
+    Offset::new(1, -1),
+    Offset::new(-1, 0),
+    Offset::new(-1, 0),
+    Offset::new(1, 0),
+    Offset::new(-1, 0),
+];
+/// 揺れが発生していない場合のずれ量
+const NO_SHAKE_OFFSET: Offset = Offset::ZERO;
 
 pub(super) struct PartyDisplayState {
     last_hp_changed_at: Option<Instant>,
@@ -28,6 +53,19 @@ impl PartyDisplayState {
     ) {
         self.hp_changed_reason = Some(hp_changed_reason);
         self.last_hp_changed_at = Some(changed_at);
+    }
+
+    /// ダメージを受けたときに画面をずらす量を返す
+    pub(super) fn shake_offset(&self, now: Instant) -> Offset {
+        let (Some(HpChangedReason::Damage), Some(last_hp_changed_at)) =
+            (self.hp_changed_reason, self.last_hp_changed_at)
+        else {
+            return NO_SHAKE_OFFSET;
+        };
+
+        let elapsed = now.duration_since(last_hp_changed_at);
+        let index = elapsed.div_duration_f64(SHAKE_INTERVAL) as usize;
+        SHAKE_OFFSETS.get(index).copied().unwrap_or(NO_SHAKE_OFFSET)
     }
 }
 

@@ -1,5 +1,5 @@
 use super::battle::{BattleResult, GameUnit};
-use super::display_state::EnemyDisplayStatesExt;
+use super::display_state::{EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt};
 use super::{App, BattlePhase, Command};
 use ratatui::buffer::Buffer;
@@ -20,12 +20,21 @@ impl Widget for &App {
         let style = Style::default().fg(Color::White).bg(Color::Black);
         buf.set_style(area, style);
 
+        // 揺れたときにはみ出さないよう、揺れ幅の分だけ外周に余白を取る
+        let (margin_x, margin_y) = MAX_SHAKE_OFFSET;
+        let area = area.inner(Margin::new(margin_x, margin_y));
+
         let [status_area, enemy_area, bottom_area] = Layout::vertical([
             Constraint::Length(4),
             Constraint::Fill(1),
             Constraint::Length(6),
         ])
         .areas(area);
+
+        // 味方がダメージを受けたら、敵以外のウィンドウを揺らす
+        let shake = self.party_display_state.shake_offset(now);
+        let status_area = status_area.offset(shake);
+        let bottom_area = bottom_area.offset(shake);
 
         // ステータスに応じて文字色を変更する
         let fg_color = if self.player.is_dead {
