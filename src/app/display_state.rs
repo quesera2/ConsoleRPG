@@ -5,31 +5,37 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const GAUGE_ANIMATION_DURATION: Duration = Duration::from_millis(500);
-/// 2フレームごとに点滅
-const BLINK_DURATION: Duration = Duration::from_millis(66);
-const TOTAL_DAMAGE_BLINK_DURATION: Duration = BLINK_DURATION.saturating_mul(4);
 
-/// 揺れの1区間の長さ（約1フレーム）
-const SHAKE_INTERVAL: Duration = Duration::from_millis(33);
+/// ダメージ点滅タイマー
+const DAMAGE_BLINK_ANIMATION: FrameAnimation<bool> = FrameAnimation {
+    frame_table: &[false, true, false],
+    // 2フレームごとに点滅
+    frame_duration: Duration::from_millis(66),
+};
+
 /// 揺れ幅の最大値 (x, y)。描画側はこの分だけ画面の外周に余白を取る
 pub(super) const MAX_SHAKE_OFFSET: (u16, u16) = (2, 1);
-/// ダメージを受けたときのゆれの区間ごとのずれ量
+/// ダメージを受けたときのゆれの区間ごとのずれ量のタイマー
 /// 各値は [`MAX_SHAKE_OFFSET`] 以内にすること。範囲を過ぎたら [`NO_SHAKE_OFFSET`]
-const SHAKE_OFFSETS: &[Offset] = &[
-    Offset::new(2, 1),
-    Offset::new(2, 1),
-    Offset::new(-2, -1),
-    Offset::new(-2, -1),
-    Offset::new(2, 0),
-    Offset::new(2, 0),
-    Offset::new(-2, 1),
-    Offset::new(1, -1),
-    Offset::new(1, -1),
-    Offset::new(-1, 0),
-    Offset::new(-1, 0),
-    Offset::new(1, 0),
-    Offset::new(-1, 0),
-];
+const SHAKE_ANIMATION: FrameAnimation<Offset> = FrameAnimation {
+    frame_table: &[
+        Offset::new(2, 1),
+        Offset::new(2, 1),
+        Offset::new(-2, -1),
+        Offset::new(-2, -1),
+        Offset::new(2, 0),
+        Offset::new(2, 0),
+        Offset::new(-2, 1),
+        Offset::new(1, -1),
+        Offset::new(1, -1),
+        Offset::new(-1, 0),
+        Offset::new(-1, 0),
+        Offset::new(1, 0),
+        Offset::new(-1, 0),
+    ],
+    // 約1フレームごとに揺らす
+    frame_duration: Duration::from_millis(33),
+};
 /// 揺れが発生していない場合のずれ量
 const NO_SHAKE_OFFSET: Offset = Offset::ZERO;
 
@@ -64,8 +70,7 @@ impl PartyDisplayState {
         };
 
         let elapsed = now.duration_since(last_hp_changed_at);
-        let index = elapsed.div_duration_f64(SHAKE_INTERVAL) as usize;
-        SHAKE_OFFSETS.get(index).copied().unwrap_or(NO_SHAKE_OFFSET)
+        SHAKE_ANIMATION.frame_at(elapsed).unwrap_or(NO_SHAKE_OFFSET)
     }
 }
 
@@ -133,12 +138,7 @@ impl EnemyDisplayState {
                 };
 
                 let elapsed = now.duration_since(last_hp_changed_at);
-                if elapsed < TOTAL_DAMAGE_BLINK_DURATION {
-                    let phase = elapsed.div_duration_f64(BLINK_DURATION) as u16;
-                    !phase.is_multiple_of(2)
-                } else {
-                    true
-                }
+                DAMAGE_BLINK_ANIMATION.frame_at(elapsed).unwrap_or(true)
             }
             Some(HpChangedReason::Heal) | None => true,
         }
@@ -180,11 +180,23 @@ fn lerp(from: u32, to: u32, t: f64) -> u32 {
     result.round() as u32
 }
 
+struct FrameAnimation<T: 'static> {
+    frame_table: &'static [T],
+    frame_duration: Duration,
+}
+
+impl<T: Copy> FrameAnimation<T> {
+    fn frame_at(&self, elapsed: Duration) -> Option<T> {
+        let index = elapsed.div_duration_f64(self.frame_duration) as usize;
+        self.frame_table.get(index).copied()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        BLINK_DURATION, EnemyDisplayState, GAUGE_ANIMATION_DURATION, HpChangedReason,
-        TOTAL_DAMAGE_BLINK_DURATION,
+        DAMAGE_BLINK_ANIMATION, EnemyDisplayState, FrameAnimation, GAUGE_ANIMATION_DURATION,
+        HpChangedReason,
     };
     use std::time::{Duration, Instant};
 
@@ -366,7 +378,7 @@ mod tests {
         let start = Instant::now();
         let state = changed_state(30, HpChangedReason::Damage, start);
 
-        assert!(state.is_art_visible(start + BLINK_DURATION));
+        assert!(state.is_art_visible(start + DAMAGE_BLINK_ANIMATION.frame_duration));
     }
 
     #[test]
@@ -374,7 +386,7 @@ mod tests {
         let start = Instant::now();
         let state = changed_state(30, HpChangedReason::Damage, start);
 
-        assert!(!state.is_art_visible(start + BLINK_DURATION * 2));
+        assert!(!state.is_art_visible(start + DAMAGE_BLINK_ANIMATION.frame_duration * 2));
     }
 
     #[test]
@@ -382,10 +394,56 @@ mod tests {
         let start = Instant::now();
         let state = changed_state(30, HpChangedReason::Damage, start);
 
+        // テーブルの要素数 × 1コマの長さ = 点滅期間の終わり
+        let frame_count = u32::try_from(DAMAGE_BLINK_ANIMATION.frame_table.len())
+            .expect("点滅のコマ数は u32 に収まる");
+        let blink_end = DAMAGE_BLINK_ANIMATION.frame_duration * frame_count;
+
         assert!(
-            state.is_art_visible(start + TOTAL_DAMAGE_BLINK_DURATION),
+            state.is_art_visible(start + blink_end),
             "点滅期間がちょうど終わった瞬間から表示する"
         );
+    }
+
+    /// `frame_at` のテスト用のコマ表（1コマ 10ms、3コマ）
+    const TEST_ANIMATION: FrameAnimation<u8> = FrameAnimation {
+        frame_table: &[10, 20, 30],
+        frame_duration: Duration::from_millis(10),
+    };
+
+    #[test]
+    fn frame_at_returns_first_frame_at_start() {
+        assert_eq!(TEST_ANIMATION.frame_at(Duration::ZERO), Some(10));
+    }
+
+    #[test]
+    fn frame_at_keeps_frame_until_its_duration_ends() {
+        assert_eq!(
+            TEST_ANIMATION.frame_at(Duration::from_millis(9)),
+            Some(10),
+            "1コマの長さに達するまでは同じコマ"
+        );
+    }
+
+    #[test]
+    fn frame_at_advances_exactly_at_frame_boundary() {
+        assert_eq!(TEST_ANIMATION.frame_at(Duration::from_millis(10)), Some(20));
+        assert_eq!(TEST_ANIMATION.frame_at(Duration::from_millis(20)), Some(30));
+    }
+
+    #[test]
+    fn frame_at_returns_last_frame_just_before_end() {
+        assert_eq!(TEST_ANIMATION.frame_at(Duration::from_millis(29)), Some(30));
+    }
+
+    #[test]
+    fn frame_at_returns_none_after_table_ends() {
+        assert_eq!(
+            TEST_ANIMATION.frame_at(Duration::from_millis(30)),
+            None,
+            "全コマを再生し終えた瞬間から None"
+        );
+        assert_eq!(TEST_ANIMATION.frame_at(Duration::from_secs(60)), None);
     }
 
     #[test]
