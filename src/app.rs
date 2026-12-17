@@ -3,6 +3,7 @@ mod display_state;
 mod enemies;
 mod input;
 mod player;
+mod rule;
 mod status;
 mod timer;
 mod ui;
