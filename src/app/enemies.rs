@@ -1,5 +1,5 @@
 use super::battle::GameUnit;
-use super::status::{Pool, Vitals};
+use super::status::{Pool, Status, Vitals};
 use ratatui::text::Line;
 
 // 敵の見た目。各行の表示幅をそろえておく
@@ -27,6 +27,7 @@ pub(super) struct EnemyData {
     pub(super) name: &'static str,
     pub(super) max_hp: u32,
     pub(super) max_mp: u32,
+    pub(super) status: Status,
     pub(super) art: EnemyArt,
 }
 
@@ -54,6 +55,14 @@ const SLIME: EnemyData = EnemyData {
     name: "スライム",
     max_hp: 15,
     max_mp: 0,
+    status: Status {
+        strength: 12,
+        agility: 4,
+        vitality: 11,
+        intelligence: 2,
+        dexterity: 6,
+        luck: 4,
+    },
     art: EnemyArt { lines: SLIME_ART },
 };
 
@@ -77,6 +86,7 @@ pub(super) struct Enemy {
     // 同じ種族が複数いるときの識別番号（0ならＡ）。1体だけならNone
     pub(super) suffix: Option<u8>,
     pub(super) vitals: Vitals,
+    pub(super) status: Status,
     pub(super) is_dead: bool,
 }
 
@@ -137,6 +147,7 @@ impl Enemy {
                 hp: Pool::full(data.max_hp),
                 mp: Pool::full(data.max_mp),
             },
+            status: data.status,
             is_dead: false,
         }
     }

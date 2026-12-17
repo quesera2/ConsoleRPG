@@ -39,6 +39,16 @@ impl Vitals {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Status {
+    pub(super) strength: i32,
+    pub(super) agility: i32,
+    pub(super) vitality: i32,
+    pub(super) intelligence: i32,
+    pub(super) dexterity: i32,
+    pub(super) luck: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum HpChangedReason {
     Heal,
     Damage,

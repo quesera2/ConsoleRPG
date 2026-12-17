@@ -105,7 +105,7 @@ impl Widget for &App {
 // TODO: Appから切り出す
 impl App {
     fn render_status(&self, area: Rect, buf: &mut Buffer) {
-        let name = Line::from(self.player.name.as_str());
+        let name = Line::from(self.player.data.name.as_str());
         let hp = Line::from(format!("HP: {hp}", hp = self.player.vitals.hp.current));
         let mp = Line::from(format!("MP: {mp}", mp = self.player.vitals.mp.current));
 

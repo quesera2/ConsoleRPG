@@ -50,7 +50,7 @@ impl GameUnit {
 
     fn name(self, player: &Player, enemy_groups: &[EnemyGroup]) -> String {
         match self {
-            GameUnit::Player => player.name.clone(),
+            GameUnit::Player => player.data.name.clone(),
             GameUnit::Enemy { .. } => self
                 .enemy(enemy_groups)
                 .expect("生成されたモンスターを指定するため、必ず存在する")
@@ -332,9 +332,26 @@ fn find_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroup
 mod tests {
     use super::*;
     use crate::app::enemies::EnemyType;
+    use crate::app::player::PlayerData;
+    use crate::app::status::Status;
 
     fn player() -> Player {
-        Player::new("ゆうしゃ".to_string(), 30, 10)
+        let test_player_data = PlayerData::new(
+            "ゆうしゃ".to_string(),
+            Vitals {
+                hp: Pool::full(30),
+                mp: Pool::full(10),
+            },
+            Status {
+                strength: 16,
+                agility: 11,
+                vitality: 12,
+                intelligence: 8,
+                dexterity: 14,
+                luck: 9,
+            },
+        );
+        Player::new(test_player_data)
     }
 
     fn group_id(id: u8) -> EnemyGroupId {

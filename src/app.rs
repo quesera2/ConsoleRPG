@@ -15,9 +15,9 @@ use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
-use player::Player;
+use player::{Player, PlayerData};
 use ratatui::DefaultTerminal;
-use status::HpChangedReason;
+use status::{HpChangedReason, Pool, Status, Vitals};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
@@ -48,9 +48,24 @@ impl Default for App {
             .enemies_with_unit()
             .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
             .collect();
+        let player_data = PlayerData::new(
+            "ゆうしゃ".to_string(),
+            Vitals {
+                hp: Pool::full(30),
+                mp: Pool::full(10),
+            },
+            Status {
+                strength: 16,
+                agility: 11,
+                vitality: 12,
+                intelligence: 8,
+                dexterity: 14,
+                luck: 9,
+            },
+        );
 
         Self {
-            player: Player::new("ゆうしゃ".to_string(), 30, 10),
+            player: Player::new(player_data),
             enemy_groups,
             party_display_state: PartyDisplayState::new(),
             enemy_display_states,
