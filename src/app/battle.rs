@@ -379,7 +379,7 @@ mod tests {
                 vitality: 12,
                 intelligence: 8,
                 dexterity: 14,
-                luck: 9,
+                charisma: 9,
             },
         );
         Player::new(test_player_data)

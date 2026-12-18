@@ -66,7 +66,7 @@ impl Default for App {
                 vitality: 12,
                 intelligence: 8,
                 dexterity: 14,
-                luck: 9,
+                charisma: 9,
             },
         );
 

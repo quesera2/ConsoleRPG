@@ -1,9 +1,12 @@
 use super::status::Status;
 use rand::{Rng, RngExt};
 
-// AC ＝ 6 ＋ AGI の修正値 ＋ VIT の修正値
-// 命中：2d6 ＋ 攻撃ボーナス（STR の修正値）≧ AC（1ゾロは外れ、6ゾロはクリティカル）
-// ダメージ ＝ ダメージの出目 ＋ STR の修正値、軽減なし、最低 1
+// ルールメモ：
+// 命中：2d6 ＋ DEX の修正値 ≧ 4 ＋ AGI の修正値（1ゾロは外れ、6ゾロはクリティカル）
+// ダメージ ＝ ダメージの出目 ＋ STR の修正値、VIT の修正値 /2 で軽減（最低0）、ダメージは最低 1 発生
+
+const FUMBLE: i32 = 2;
+const CRITICAL: i32 = 12;
 
 pub(super) enum AttackResult {
     Miss,
@@ -16,27 +19,38 @@ pub(super) fn attack<T: Rng>(
     defender_status: Status,
     rng: &mut T,
 ) -> AttackResult {
+    let hit_bonus = HitBonus::from_status(attacker_status);
+    let dodge = Dodge::from_status(defender_status);
     let attack_bonus = AttackBonus::from_status(attacker_status);
-    let ac = ArmorClass::from_status(defender_status);
+    let damage_reduction = DamageReduction::from_status(defender_status);
 
     // 攻撃判定
-    match attack_roll(roll_dice(rng, 2), attack_bonus, ac) {
+    match attack_roll(roll_dice(rng, 2), hit_bonus, dodge) {
         AttackRollResult::Miss => AttackResult::Miss,
         AttackRollResult::Hit => AttackResult::Hit {
-            damage: damage(roll_dice(rng, 1), attack_bonus),
+            damage: damage(roll_dice(rng, 1), attack_bonus, damage_reduction),
         },
         AttackRollResult::CriticalHit => AttackResult::CriticalHit {
-            damage: damage(roll_dice(rng, 2), attack_bonus),
+            damage: damage(roll_dice(rng, 2), attack_bonus, damage_reduction),
         },
     }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
-struct ArmorClass(i32);
+struct Dodge(i32);
 
-impl ArmorClass {
-    fn from_status(status: Status) -> ArmorClass {
-        ArmorClass(6 + ability_modifier(status.agility) + ability_modifier(status.vitality))
+impl Dodge {
+    fn from_status(status: Status) -> Self {
+        Self(4 + ability_modifier(status.agility))
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+struct HitBonus(i32);
+
+impl HitBonus {
+    fn from_status(status: Status) -> Self {
+        Self(ability_modifier(status.dexterity))
     }
 }
 
@@ -44,8 +58,17 @@ impl ArmorClass {
 struct AttackBonus(i32);
 
 impl AttackBonus {
-    fn from_status(status: Status) -> AttackBonus {
-        AttackBonus(ability_modifier(status.strength))
+    fn from_status(status: Status) -> Self {
+        Self(ability_modifier(status.strength))
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+struct DamageReduction(i32);
+
+impl DamageReduction {
+    fn from_status(status: Status) -> Self {
+        Self(ability_modifier(status.vitality).div_euclid(2).max(0))
     }
 }
 
@@ -65,18 +88,20 @@ enum AttackRollResult {
 }
 
 /// 攻撃判定ロール、`roll` は 2d6 の出目の合計
-fn attack_roll(roll: i32, attack_bonus: AttackBonus, ac: ArmorClass) -> AttackRollResult {
+fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> AttackRollResult {
     match roll {
-        2 => AttackRollResult::Miss,
-        12 => AttackRollResult::CriticalHit,
-        _ if roll + attack_bonus.0 >= ac.0 => AttackRollResult::Hit,
+        FUMBLE => AttackRollResult::Miss,
+        CRITICAL => AttackRollResult::CriticalHit,
+        _ if roll + hit_bonus.0 >= dodge.0 => AttackRollResult::Hit,
         _ => AttackRollResult::Miss,
     }
 }
 
 /// ダメージ計算、`roll` はクリティカルならダメージのサイコロを2回分振った合計
-fn damage(roll: i32, attack_bonus: AttackBonus) -> u32 {
-    (roll + attack_bonus.0).max(1).unsigned_abs()
+fn damage(roll: i32, attack_bonus: AttackBonus, damage_reduction: DamageReduction) -> u32 {
+    (roll + attack_bonus.0 - damage_reduction.0)
+        .max(1)
+        .unsigned_abs()
 }
 
 /// 6面ダイスを `count` 回回す
@@ -91,30 +116,30 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        ArmorClass, AttackBonus, AttackResult, AttackRollResult, ability_modifier, attack,
-        attack_roll, damage, roll_dice,
+        AttackBonus, AttackResult, AttackRollResult, DamageReduction, Dodge, HitBonus,
+        ability_modifier, attack, attack_roll, damage, roll_dice,
     };
 
-    /// 判定に使う3つ以外は平均（10）にしたステータス
-    fn status(strength: i32, agility: i32, vitality: i32) -> Status {
+    /// 判定に使う4つ以外は平均（10）にしたステータス
+    fn status(strength: i32, dexterity: i32, agility: i32, vitality: i32) -> Status {
         Status {
             strength,
             agility,
             vitality,
             intelligence: 10,
-            dexterity: 10,
-            luck: 10,
+            dexterity,
+            charisma: 10,
         }
     }
 
-    /// ゆうしゃ相当（攻撃ボーナス +3、AC 7）
+    /// ゆうしゃ相当（命中 +2、回避 4、ダメージ +3、軽減 0）
     fn hero() -> Status {
-        status(16, 11, 12)
+        status(16, 14, 11, 12)
     }
 
-    /// スライム相当（攻撃ボーナス +1、AC 3）
+    /// スライム相当（命中 -2、回避 1、ダメージ +1、軽減 0）
     fn slime() -> Status {
-        status(12, 4, 11)
+        status(12, 6, 4, 11)
     }
 
     #[test]
@@ -147,47 +172,63 @@ mod tests {
 
     #[test]
     fn fumble_misses_even_with_high_bonus() {
-        // 2 + 10 = 12 は AC 7 を超えるが、1ゾロなので外れ
+        // 2 + 10 = 12 は回避 7 を超えるが、1ゾロなので外れ
         assert!(matches!(
-            attack_roll(2, AttackBonus(10), ArmorClass(7)),
+            attack_roll(2, HitBonus(10), Dodge(7)),
             AttackRollResult::Miss
         ));
     }
 
     #[test]
-    fn critical_hits_even_against_high_ac() {
-        // 12 + 0 = 12 は AC 20 に届かないが、6ゾロなので当たり
+    fn critical_hits_even_against_high_dodge() {
+        // 12 + 0 = 12 は回避 20 に届かないが、6ゾロなので当たり
         assert!(matches!(
-            attack_roll(12, AttackBonus(0), ArmorClass(20)),
+            attack_roll(12, HitBonus(0), Dodge(20)),
             AttackRollResult::CriticalHit
         ));
     }
 
     #[test]
-    fn total_equal_to_ac_hits() {
-        // 7 + 1 = 8 は AC 8 ちょうど
+    fn total_equal_to_dodge_hits() {
+        // 7 + 1 = 8 は回避 8 ちょうど
         assert!(matches!(
-            attack_roll(7, AttackBonus(1), ArmorClass(8)),
+            attack_roll(7, HitBonus(1), Dodge(8)),
             AttackRollResult::Hit
         ));
     }
 
     #[test]
-    fn total_one_below_ac_misses() {
-        // 7 + 1 = 8 は AC 9 に1足りない
+    fn total_one_below_dodge_misses() {
+        // 7 + 1 = 8 は回避 9 に1足りない
         assert!(matches!(
-            attack_roll(7, AttackBonus(1), ArmorClass(9)),
+            attack_roll(7, HitBonus(1), Dodge(9)),
             AttackRollResult::Miss
         ));
     }
 
     #[test]
     fn negative_bonus_lowers_total() {
-        // 8 - 1 = 7 は AC 8 に届かない。修正値を足さずに比べると当たってしまう
+        // 8 - 1 = 7 は回避 8 に届かない。修正値を足さずに比べると当たってしまう
         assert!(matches!(
-            attack_roll(8, AttackBonus(-1), ArmorClass(8)),
+            attack_roll(8, HitBonus(-1), Dodge(8)),
             AttackRollResult::Miss
         ));
+    }
+
+    #[test]
+    fn hit_bonus_is_dexterity_modifier() {
+        // DEX 14 → +2
+        assert_eq!(HitBonus::from_status(hero()), HitBonus(2));
+        // DEX 6 → -2
+        assert_eq!(HitBonus::from_status(slime()), HitBonus(-2));
+    }
+
+    #[test]
+    fn dodge_adds_agility_modifier_to_four() {
+        // 4 + 0（AGI 11）
+        assert_eq!(Dodge::from_status(hero()), Dodge(4));
+        // 4 - 3（AGI 4）
+        assert_eq!(Dodge::from_status(slime()), Dodge(1));
     }
 
     #[test]
@@ -197,26 +238,58 @@ mod tests {
     }
 
     #[test]
-    fn armor_class_adds_agility_and_vitality_modifiers_to_six() {
-        // 6 + 0（AGI 11） + 1（VIT 12）
-        assert_eq!(ArmorClass::from_status(hero()), ArmorClass(7));
-        // 6 - 3（AGI 4） + 0（VIT 11）
-        assert_eq!(ArmorClass::from_status(slime()), ArmorClass(3));
+    fn damage_reduction_is_half_of_vitality_modifier() {
+        // VIT 14 → +2 → 1
+        assert_eq!(
+            DamageReduction::from_status(status(10, 10, 10, 14)),
+            DamageReduction(1)
+        );
+        // VIT 12 → +1 → 0（半分にすると切り捨てで 0）
+        assert_eq!(DamageReduction::from_status(hero()), DamageReduction(0));
+        // VIT 18 → +4 → 2
+        assert_eq!(
+            DamageReduction::from_status(status(10, 10, 10, 18)),
+            DamageReduction(2)
+        );
+    }
+
+    #[test]
+    fn damage_reduction_is_not_negative_for_low_vitality() {
+        // VIT 9 → -1 → -1（マイナス方向に切り捨て）→ 最低 0
+        assert_eq!(
+            DamageReduction::from_status(status(10, 10, 10, 9)),
+            DamageReduction(0)
+        );
+        // VIT 1 → -5 → -3 → 最低 0
+        assert_eq!(
+            DamageReduction::from_status(status(10, 10, 10, 1)),
+            DamageReduction(0)
+        );
     }
 
     #[test]
     fn damage_adds_bonus_to_roll() {
-        assert_eq!(damage(4, AttackBonus(3)), 7);
+        assert_eq!(damage(4, AttackBonus(3), DamageReduction(0)), 7);
+    }
+
+    #[test]
+    fn damage_subtracts_reduction() {
+        assert_eq!(damage(4, AttackBonus(3), DamageReduction(2)), 5);
     }
 
     #[test]
     fn damage_is_at_least_one_when_total_is_zero() {
-        assert_eq!(damage(3, AttackBonus(-3)), 1);
+        assert_eq!(damage(3, AttackBonus(-3), DamageReduction(0)), 1);
     }
 
     #[test]
     fn damage_is_at_least_one_when_total_is_negative() {
-        assert_eq!(damage(1, AttackBonus(-3)), 1);
+        assert_eq!(damage(1, AttackBonus(-3), DamageReduction(0)), 1);
+    }
+
+    #[test]
+    fn damage_is_at_least_one_when_reduction_exceeds_total() {
+        assert_eq!(damage(2, AttackBonus(0), DamageReduction(5)), 1);
     }
 
     #[test]
@@ -230,7 +303,7 @@ mod tests {
 
     #[test]
     fn hero_attack_damage_stays_within_range() {
-        // 命中は 1d6 + 3 = 4〜9、クリティカルは 2d6 + 3 = 5〜15
+        // スライムの軽減は 0 なので、命中は 1d6 + 3 = 4〜9、クリティカルは 2d6 + 3 = 5〜15
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
             match attack(hero(), slime(), &mut rng) {
@@ -243,7 +316,7 @@ mod tests {
 
     #[test]
     fn attack_produces_every_result() {
-        // スライムに対しては 1ゾロ以外すべて当たるので、外れも出ることで出目が判定に使われていると確かめる
+        // スライムに対しては 1ゾロ以外すべて当たる（2 + 2 ≧ 1）ので、外れも出ることで出目が判定に使われていると確かめる
         let mut rng = StdRng::seed_from_u64(0);
         let results: Vec<AttackResult> = (0..1000)
             .map(|_| attack(hero(), slime(), &mut rng))

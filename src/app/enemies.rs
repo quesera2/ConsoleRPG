@@ -61,7 +61,7 @@ const SLIME: EnemyData = EnemyData {
         vitality: 11,
         intelligence: 2,
         dexterity: 6,
-        luck: 4,
+        charisma: 2,
     },
     art: EnemyArt { lines: SLIME_ART },
 };
