@@ -2,6 +2,7 @@ use super::BattleEvent;
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt, EnemyGroupId};
 use super::player::Player;
 use super::status::{Pool, Vitals};
+use rand::rngs::StdRng;
 use std::collections::VecDeque;
 use std::iter::once;
 
@@ -159,18 +160,20 @@ pub(super) fn check_battle_result(
     }
 }
 
-struct TurnResolver {
+struct TurnResolver<'a> {
     player: Player,
     enemy_groups: Vec<EnemyGroup>,
     battle_event_queue: VecDeque<BattleEvent>,
+    rng: &'a mut StdRng,
 }
 
-impl TurnResolver {
-    fn new(player: Player, enemy_groups: Vec<EnemyGroup>) -> Self {
+impl<'a> TurnResolver<'a> {
+    fn new(player: Player, enemy_groups: Vec<EnemyGroup>, rng: &'a mut StdRng) -> Self {
         Self {
             player,
             enemy_groups,
             battle_event_queue: VecDeque::new(),
+            rng,
         }
     }
 
@@ -211,8 +214,9 @@ pub(super) fn resolve_turn(
     player: &Player,
     enemy_groups: &[EnemyGroup],
     player_game_action: GameAction,
+    rng: &mut StdRng,
 ) -> VecDeque<BattleEvent> {
-    let mut resolver = TurnResolver::new(player.clone(), enemy_groups.to_vec());
+    let mut resolver = TurnResolver::new(player.clone(), enemy_groups.to_vec(), rng);
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = enemy_groups

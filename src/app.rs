@@ -17,6 +17,10 @@ use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState}
 use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use player::{Player, PlayerData};
+use rand::{
+    SeedableRng,
+    rngs::{StdRng, SysRng},
+};
 use ratatui::DefaultTerminal;
 use status::{HpChangedReason, Pool, Status, Vitals};
 use std::collections::{HashMap, VecDeque};
@@ -40,6 +44,7 @@ pub struct App {
     // 終了フラグ
     should_quit: bool,
     cursor_position: CursorPosition,
+    rng: StdRng,
 }
 
 impl Default for App {
@@ -75,6 +80,7 @@ impl Default for App {
             },
             should_quit: false,
             cursor_position: CursorPosition::default(),
+            rng: StdRng::try_from_rng(&mut SysRng).expect("起動時に乱数のシードを取得できるはず"),
         }
     }
 }
@@ -265,14 +271,16 @@ impl App {
                 let Some(group) = groups.get(self.cursor_position.enemy_group_position) else {
                     return;
                 };
+                let group_id = group.id;
                 self.battle_phase = BattlePhase::DisplayBattleMessage {
                     pending_events: resolve_turn(
                         &self.player,
                         &self.enemy_groups,
                         GameAction {
                             actor: GameUnit::Player,
-                            action_detail: ActionDetail::Attack(Target::EnemyGroup(group.id)),
+                            action_detail: ActionDetail::Attack(Target::EnemyGroup(group_id)),
                         },
+                        &mut self.rng,
                     ),
                     messages: Vec::new(),
                     last_shown_at: Instant::now(),
