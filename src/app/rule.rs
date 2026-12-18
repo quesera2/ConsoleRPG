@@ -16,8 +16,8 @@ pub(super) fn attack<T: Rng>(
     defender_status: Status,
     rng: &mut T,
 ) -> AttackResult {
-    let attack_bonus = AttackBonus::attack_bonus(attacker_status);
-    let ac = ArmorClass::armor_class(defender_status);
+    let attack_bonus = AttackBonus::from_status(attacker_status);
+    let ac = ArmorClass::from_status(defender_status);
 
     // 攻撃判定
     match attack_roll(roll_dice(rng, 2), attack_bonus, ac) {
@@ -35,7 +35,7 @@ pub(super) fn attack<T: Rng>(
 struct ArmorClass(i32);
 
 impl ArmorClass {
-    fn armor_class(status: Status) -> ArmorClass {
+    fn from_status(status: Status) -> ArmorClass {
         ArmorClass(6 + ability_modifier(status.agility) + ability_modifier(status.vitality))
     }
 }
@@ -44,7 +44,7 @@ impl ArmorClass {
 struct AttackBonus(i32);
 
 impl AttackBonus {
-    fn attack_bonus(status: Status) -> AttackBonus {
+    fn from_status(status: Status) -> AttackBonus {
         AttackBonus(ability_modifier(status.strength))
     }
 }
@@ -192,16 +192,16 @@ mod tests {
 
     #[test]
     fn attack_bonus_is_strength_modifier() {
-        assert_eq!(AttackBonus::attack_bonus(hero()), AttackBonus(3));
-        assert_eq!(AttackBonus::attack_bonus(slime()), AttackBonus(1));
+        assert_eq!(AttackBonus::from_status(hero()), AttackBonus(3));
+        assert_eq!(AttackBonus::from_status(slime()), AttackBonus(1));
     }
 
     #[test]
     fn armor_class_adds_agility_and_vitality_modifiers_to_six() {
         // 6 + 0（AGI 11） + 1（VIT 12）
-        assert_eq!(ArmorClass::armor_class(hero()), ArmorClass(7));
+        assert_eq!(ArmorClass::from_status(hero()), ArmorClass(7));
         // 6 - 3（AGI 4） + 0（VIT 11）
-        assert_eq!(ArmorClass::armor_class(slime()), ArmorClass(3));
+        assert_eq!(ArmorClass::from_status(slime()), ArmorClass(3));
     }
 
     #[test]

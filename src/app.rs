@@ -162,12 +162,6 @@ impl App {
         apply(&mut self.player, &mut self.enemy_groups, &effect);
         let after_hp = target.hp(&self.player, &self.enemy_groups);
 
-        let Some(previous_hp) = previous_hp else {
-            return;
-        };
-        let Some(after_hp) = after_hp else {
-            return;
-        };
         let reason = HpChangedReason::between(previous_hp.current, after_hp.current);
         if let Some(reason) = reason {
             match target {

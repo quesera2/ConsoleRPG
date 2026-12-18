@@ -1,7 +1,8 @@
 use super::BattleEvent;
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt, EnemyGroupId};
 use super::player::Player;
-use super::status::{Pool, Vitals};
+use super::status::{Pool, Status, Vitals};
+use crate::app::rule::{AttackResult, attack};
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
 use std::iter::once;
@@ -79,15 +80,19 @@ impl GameUnit {
         }
     }
 
-    fn vitals(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Option<Vitals> {
+    fn vitals(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Vitals {
         match self {
-            GameUnit::Player => Some(player.vitals),
-            GameUnit::Enemy { .. } => self.enemy(enemy_groups).map(|e| e.vitals),
+            GameUnit::Player => player.vitals,
+            GameUnit::Enemy { .. } => {
+                self.enemy(enemy_groups)
+                    .expect("生成されたモンスターを指定するため、必ず存在する")
+                    .vitals
+            }
         }
     }
 
-    pub(super) fn hp(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Option<Pool> {
-        self.vitals(player, enemy_groups).map(|v| v.hp)
+    pub(super) fn hp(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Pool {
+        self.vitals(player, enemy_groups).hp
     }
 
     fn vitals_mut<'a>(
@@ -98,6 +103,17 @@ impl GameUnit {
         match self {
             GameUnit::Player => Some(&mut player.vitals),
             GameUnit::Enemy { .. } => self.enemy_mut(enemy_groups).map(|e| &mut e.vitals),
+        }
+    }
+
+    fn status(self, player: &Player, enemy_groups: &[EnemyGroup]) -> Status {
+        match self {
+            GameUnit::Player => player.status,
+            GameUnit::Enemy { .. } => {
+                self.enemy(enemy_groups)
+                    .expect("生成されたモンスターを指定するため、必ず存在する")
+                    .status
+            }
         }
     }
 }
@@ -201,8 +217,12 @@ impl<'a> TurnResolver<'a> {
         unit.name(&self.player, &self.enemy_groups)
     }
 
-    fn vitals(&self, unit: GameUnit) -> Option<Vitals> {
-        unit.vitals(&self.player, &self.enemy_groups)
+    fn hp(&self, unit: GameUnit) -> Pool {
+        unit.hp(&self.player, &self.enemy_groups)
+    }
+
+    fn status(&self, unit: GameUnit) -> Status {
+        unit.status(&self.player, &self.enemy_groups)
     }
 
     fn is_battle_finished(&self) -> bool {
@@ -263,43 +283,50 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
     // TODO: グループ攻撃・全体攻撃をどうするか？
     // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
     let defender_unit = find_defender_unit(target, &resolver.enemy_groups);
+    let defender_name = resolver.name(defender_unit);
 
-    //TODO: ダメージ計算
-    let amount = 5;
-    let damage_effect = Effect::Damage {
-        unit: defender_unit,
-        amount,
-    };
-    let message = match defender_unit {
-        GameUnit::Player => format!(
-            "{defender_name}は{damage}ポイントのダメージをうけた！",
-            defender_name = resolver.name(defender_unit),
-            damage = amount,
-        ),
-        GameUnit::Enemy { .. } => format!(
-            "{defender_name}に{damage}ポイントのダメージをあたえた！",
-            defender_name = resolver.name(defender_unit),
-            damage = amount,
-        ),
-    };
-    resolver.push_message_event(message, Some(damage_effect));
+    let attack_result = attack(
+        resolver.status(actor),
+        resolver.status(defender_unit),
+        resolver.rng,
+    );
+    match attack_result {
+        AttackResult::Miss => {
+            let message = match defender_unit {
+                GameUnit::Player => format!("{defender_name}はすばやくみをかわした！"),
+                GameUnit::Enemy { .. } => format!("ミス！　{defender_name}はダメージをうけない！"),
+            };
+            resolver.push_message_event(message, None);
+        }
+        AttackResult::Hit { damage } | AttackResult::CriticalHit { damage } => {
+            if matches!(attack_result, AttackResult::CriticalHit { .. }) {
+                resolver.push_message_event("クリティカルヒット！".to_string(), None);
+            }
+            let damage_effect = Effect::Damage {
+                unit: defender_unit,
+                amount: damage,
+            };
+            let message = match defender_unit {
+                GameUnit::Player => {
+                    format!("{defender_name}は{damage}ポイントのダメージをうけた！")
+                }
+
+                GameUnit::Enemy { .. } => {
+                    format!("{defender_name}に{damage}ポイントのダメージをあたえた！")
+                }
+            };
+            resolver.push_message_event(message, Some(damage_effect));
+        }
+    }
 
     // 死亡判定
-    if let Some(vitals) = resolver.vitals(defender_unit)
-        && vitals.hp.current == 0
-    {
+    if resolver.hp(defender_unit).current == 0 {
         let defeat_effect = Effect::Defeat {
             unit: defender_unit,
         };
         let message = match defender_unit {
-            GameUnit::Player => format!(
-                "{defender_name}はたおれた。",
-                defender_name = resolver.name(defender_unit)
-            ),
-            GameUnit::Enemy { .. } => format!(
-                "{defender_name}をやっつけた。",
-                defender_name = resolver.name(defender_unit)
-            ),
+            GameUnit::Player => format!("{defender_name}はたおれた。"),
+            GameUnit::Enemy { .. } => format!("{defender_name}をやっつけた。"),
         };
         resolver.push_message_event(message, Some(defeat_effect));
     }
