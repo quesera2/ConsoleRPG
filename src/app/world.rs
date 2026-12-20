@@ -25,6 +25,18 @@ impl World {
         }
     }
 
+    pub(super) fn living_members(&self) -> impl Iterator<Item = &PartyMember> {
+        self.party_members.iter().filter(|m| !m.is_dead)
+    }
+
+    pub(super) fn has_critical_member(&self) -> bool {
+        self.party_members.iter().any(|m| m.vitals.is_critical())
+    }
+
+    pub(super) fn has_dead_member(&self) -> bool {
+        self.party_members.iter().any(|m| m.is_dead)
+    }
+
     pub(super) fn name(&self, unit: GameUnit) -> String {
         match unit {
             GameUnit::Party { member_id } => self.party_data(member_id).name.clone(),

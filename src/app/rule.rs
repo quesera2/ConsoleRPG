@@ -1,6 +1,6 @@
 use super::status::Status;
-use rand::{Rng, RngExt};
-
+use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
+use std::iter::successors;
 // ルールメモ：
 // 命中：2d6 ＋ DEX の修正値 ≧ 4 ＋ AGI の修正値（1ゾロは外れ、6ゾロはクリティカル）
 // ダメージ ＝ ダメージの出目 ＋ STR の修正値、VIT の修正値 /2 で軽減（最低0）、ダメージは最低 1 発生
@@ -8,10 +8,22 @@ use rand::{Rng, RngExt};
 const FUMBLE: i32 = 2;
 const CRITICAL: i32 = 12;
 
+/// 敵から狙われる係数、1, 0.6^2, 0.6^2...と減衰する
+const TARGET_RATIO: f64 = 0.6;
+
 pub(super) enum AttackResult {
     Miss,
     Hit { damage: u32 },
     CriticalHit { damage: u32 },
+}
+
+pub(super) fn choose_target<T: Rng>(member_count: usize, rng: &mut T) -> usize {
+    // 重み付き抽選でターゲットする
+    let weights: Vec<f64> = successors(Some(1.0), |v| Some(v * TARGET_RATIO))
+        .take(member_count)
+        .collect();
+    let dist = WeightedIndex::new(&weights).expect("対象となるメンバーは1人以上存在する");
+    rng.sample(dist)
 }
 
 pub(super) fn attack<T: Rng>(

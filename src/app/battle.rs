@@ -1,7 +1,7 @@
 use super::BattleEvent;
 use super::enemies::{EnemyGroup, EnemyGroupExt, EnemyGroupId};
-use super::party::PartyMemberId;
-use super::rule::{AttackResult, attack};
+use super::party::{PartyMember, PartyMemberId};
+use super::rule::{AttackResult, attack, choose_target};
 use super::world::World;
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
@@ -10,7 +10,7 @@ use std::iter::once;
 /// 行動対象を示す
 #[derive(Copy, Clone)]
 pub(super) enum Target {
-    Party(PartyMemberId),
+    Party,
     EnemyGroup(EnemyGroupId),
 }
 
@@ -106,22 +106,13 @@ pub(super) fn resolve_turn(
 ) -> VecDeque<BattleEvent> {
     let mut resolver = TurnResolver::new(world.clone(), rng);
 
-    // TODO: 敵の狙いを決める。今はパーティーの先頭だけを狙う
-    let enemy_target = Target::Party(
-        world
-            .party_members
-            .first()
-            .expect("パーティーは必ず1人以上いる")
-            .id,
-    );
-
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
         .enemy_groups
         .enemies_with_unit()
         .map(|(u, _)| GameAction {
             actor: u,
-            action_detail: ActionDetail::Attack(enemy_target),
+            action_detail: ActionDetail::Attack(Target::Party),
         })
         .collect();
 
@@ -160,7 +151,7 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
     // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
     // TODO: グループ攻撃・全体攻撃をどうするか？
     // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
-    let defender_unit = find_defender_unit(target, &resolver.world.enemy_groups);
+    let defender_unit = find_defender_unit(target, resolver);
     let defender_name = resolver.world.name(defender_unit);
 
     let attack_result = attack(
@@ -211,18 +202,30 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
 }
 
 #[must_use]
-fn find_defender_unit(target: Target, enemy_groups: &[EnemyGroup]) -> GameUnit {
+fn find_defender_unit(target: Target, resolver: &mut TurnResolver) -> GameUnit {
     match target {
-        Target::Party(member_id) => GameUnit::Party { member_id },
+        Target::Party => GameUnit::Party {
+            member_id: choose_living_member(resolver.world.living_members(), resolver.rng),
+        },
         Target::EnemyGroup(enemy_group_id) => GameUnit::Enemy {
             group_id: enemy_group_id,
-            index: find_minimum_hp_enemy(enemy_groups, enemy_group_id),
+            index: choose_minimum_hp_enemy(&resolver.world.enemy_groups, enemy_group_id),
         },
     }
 }
 
 #[must_use]
-fn find_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroupId) -> usize {
+fn choose_living_member<'a>(
+    living_members: impl Iterator<Item = &'a PartyMember>,
+    rng: &mut StdRng,
+) -> PartyMemberId {
+    let living_members: Vec<&PartyMember> = living_members.collect();
+    let index = choose_target(living_members.len(), rng);
+    living_members[index].id
+}
+
+#[must_use]
+fn choose_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroupId) -> usize {
     enemy_groups
         .iter()
         .find(|g| g.id == enemy_group_id)

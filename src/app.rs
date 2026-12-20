@@ -52,22 +52,40 @@ impl Default for App {
             .enemies_with_unit()
             .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
             .collect();
-        let party_data = vec![PartyData::new(
-            PartyMemberId(1),
-            "ゆうしゃ".to_string(),
-            Vitals {
-                hp: Pool::full(30),
-                mp: Pool::full(10),
-            },
-            Status {
-                strength: 16,
-                agility: 11,
-                vitality: 12,
-                intelligence: 8,
-                dexterity: 14,
-                charisma: 9,
-            },
-        )];
+        let party_data = vec![
+            PartyData::new(
+                PartyMemberId(1),
+                "ゆうしゃ".to_string(),
+                Vitals {
+                    hp: Pool::full(30),
+                    mp: Pool::full(10),
+                },
+                Status {
+                    strength: 16,
+                    agility: 11,
+                    vitality: 12,
+                    intelligence: 8,
+                    dexterity: 14,
+                    charisma: 9,
+                },
+            ),
+            PartyData::new(
+                PartyMemberId(2),
+                "けんじゃ".to_string(),
+                Vitals {
+                    hp: Pool::full(18),
+                    mp: Pool::full(22),
+                },
+                Status {
+                    strength: 8,
+                    agility: 16,
+                    vitality: 8,
+                    intelligence: 17,
+                    dexterity: 12,
+                    charisma: 9,
+                },
+            ),
+        ];
 
         Self {
             world: World::new(party_data, enemy_groups),

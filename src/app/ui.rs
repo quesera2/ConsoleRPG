@@ -1,17 +1,24 @@
 use super::battle::{BattleResult, GameUnit};
-use super::display_state::{EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
+use super::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt};
-use super::party::PartyMember;
+use super::world::World;
 use super::{App, BattlePhase, Command};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect, Spacing};
 use ratatui::style::{Color, Style};
+use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, LineGauge, Padding, Paragraph, Widget};
+use std::collections::HashMap;
 use std::time::Instant;
 
 const CRITICAL_COLOR: Color = Color::Indexed(221);
 const DEAD_COLOR: Color = Color::Indexed(203);
+
+/// ステータス欄の1人あたりの列幅（名前は全角4文字 = 8マスまで）
+const STATUS_COLUMN_WIDTH: u16 = 8;
+/// ステータス欄の列と列の間隔
+const STATUS_COLUMN_SPACING: u16 = 1;
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
@@ -26,7 +33,8 @@ impl Widget for &App {
         let area = area.inner(Margin::new(margin_x, margin_y));
 
         let [status_area, enemy_area, bottom_area] = Layout::vertical([
-            Constraint::Length(4),
+            // 枠線3本（上・区切り・下） + 名前1行 + HP/MP 2行
+            Constraint::Length(6),
             Constraint::Fill(1),
             Constraint::Length(6),
         ])
@@ -38,11 +46,9 @@ impl Widget for &App {
         let bottom_area = bottom_area.offset(shake);
 
         // ステータスに応じて文字色を変更する
-        // TODO: パーティー全員分の表示。今は先頭の1人だけ
-        let leader = self.leader();
-        let fg_color = if leader.is_dead {
+        let fg_color = if self.world.has_dead_member() {
             DEAD_COLOR
-        } else if leader.vitals.is_critical() {
+        } else if self.world.has_critical_member() {
             CRITICAL_COLOR
         } else {
             Color::White
@@ -50,8 +56,14 @@ impl Widget for &App {
         for window_area in [status_area, bottom_area] {
             buf.set_style(window_area, style.fg(fg_color));
         }
-        self.render_status(status_area, buf);
-        self.render_enemies(enemy_area, now, buf);
+        render_status(&self.world, status_area, buf);
+        render_enemies(
+            &self.world.enemy_groups,
+            &self.enemy_display_states,
+            now,
+            enemy_area,
+            buf,
+        );
         match &self.battle_phase {
             BattlePhase::CommandSelect { blink_timer } => {
                 render_command(
@@ -105,88 +117,123 @@ impl Widget for &App {
     }
 }
 
-// TODO: Appから切り出す
-impl App {
-    /// パーティーの先頭
-    fn leader(&self) -> &PartyMember {
-        self.world
-            .party_members
-            .first()
-            .expect("パーティーは必ず1人以上いる")
-    }
+/// パーティー全員のステータスを、名前の枠と HP/MP の枠に分けて描く
+///
+/// ```text
+/// ┌──────────────────┐
+/// │ ゆうしゃ そうりょ │
+/// ├──────────────────┤
+/// │ HP: 30   HP: 24  │
+/// │ MP: 10   MP: 20  │
+/// └──────────────────┘
+/// ```
+fn render_status(world: &World, area: Rect, buf: &mut Buffer) {
+    let members = &world.party_members;
+    let member_count = u16::try_from(members.len()).expect("パーティーの人数は u16 に収まる");
 
-    fn render_status(&self, area: Rect, buf: &mut Buffer) {
-        let leader = self.leader();
-        let name = Line::from(self.world.name(GameUnit::Party {
-            member_id: leader.id,
-        }));
-        let hp = Line::from(format!("HP: {hp}", hp = leader.vitals.hp.current));
-        let mp = Line::from(format!("MP: {mp}", mp = leader.vitals.mp.current));
+    // 枠の幅：列 × 人数 + 列の間隔 + 左右の余白 + 左右の枠線
+    let columns_width =
+        STATUS_COLUMN_WIDTH * member_count + STATUS_COLUMN_SPACING * member_count.saturating_sub(1);
+    let width = (columns_width + 4).min(area.width);
+    let area = Rect { width, ..area };
 
-        let content_width = [&name, &hp, &mp]
-            .into_iter()
-            .map(Line::width)
-            .max()
-            .unwrap_or(0);
-        let width = u16::try_from(content_width + 2).unwrap_or(u16::MAX);
-        Paragraph::new(vec![hp, mp])
-            .block(Block::bordered().title(name))
-            .render(Rect { width, ..area }, buf);
-    }
+    // 名前の枠（中身1行）と HP/MP の枠（中身2行）を、境目の枠線1行を重ねて並べる
+    let [name_area, vitals_area] = Layout::vertical([Constraint::Length(3), Constraint::Length(4)])
+        .spacing(Spacing::Overlap(1))
+        .areas(area);
 
-    fn render_enemies(&self, area: Rect, now: Instant, buf: &mut Buffer) {
-        let enemies_and_unit: Vec<(GameUnit, &Enemy)> =
-            self.world.enemy_groups.enemies_with_unit().collect();
+    // 重なった枠線を ├ ┤ につなげる
+    let block = Block::bordered()
+        .merge_borders(MergeStrategy::Exact)
+        .padding(Padding::horizontal(1));
+    let name_inner = block.inner(name_area);
+    let vitals_inner = block.inner(vitals_area);
+    block.clone().render(name_area, buf);
+    block.render(vitals_area, buf);
 
-        // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
-        let height = enemies_and_unit
+    // 1人あたり固定幅の列。はみ出した名前は列の幅で切れる
+    let columns = Layout::horizontal(
+        members
             .iter()
-            .map(|(_, e)| e.art().height())
-            .max()
-            .unwrap_or(0)
-            + 2;
-        let [row] = Layout::vertical([Constraint::Length(height)])
-            .flex(Flex::Center)
-            .areas(area);
-        // 個体ごとに1スロット
-        let slots = Layout::horizontal(
-            enemies_and_unit
-                .iter()
-                .map(|(_, e)| Constraint::Length(e.art().width())),
-        )
+            .map(|_| Constraint::Length(STATUS_COLUMN_WIDTH)),
+    )
+    .spacing(STATUS_COLUMN_SPACING);
+    let name_columns = columns.split(name_inner);
+    let vitals_columns = columns.split(vitals_inner);
+
+    for ((member, &name_column), &vitals_column) in members
+        .iter()
+        .zip(name_columns.iter())
+        .zip(vitals_columns.iter())
+    {
+        let name = world.name(GameUnit::Party {
+            member_id: member.id,
+        });
+        Line::from(name).render(name_column, buf);
+
+        let hp = Line::from(format!("HP: {hp}", hp = member.vitals.hp.current));
+        let mp = Line::from(format!("MP: {mp}", mp = member.vitals.mp.current));
+        Paragraph::new(vec![hp, mp]).render(vitals_column, buf);
+    }
+}
+
+fn render_enemies(
+    enemy_groups: &[EnemyGroup],
+    enemy_display_states: &HashMap<GameUnit, EnemyDisplayState>,
+    now: Instant,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    let enemies_and_unit: Vec<(GameUnit, &Enemy)> = enemy_groups.enemies_with_unit().collect();
+
+    // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
+    let height = enemies_and_unit
+        .iter()
+        .map(|(_, e)| e.art().height())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    let [row] = Layout::vertical([Constraint::Length(height)])
         .flex(Flex::Center)
-        .spacing(4)
-        .split(row);
+        .areas(area);
+    // 個体ごとに1スロット
+    let slots = Layout::horizontal(
+        enemies_and_unit
+            .iter()
+            .map(|(_, e)| Constraint::Length(e.art().width())),
+    )
+    .flex(Flex::Center)
+    .spacing(4)
+    .split(row);
 
-        for (&slot, (unit, enemy)) in slots.iter().zip(enemies_and_unit) {
-            let enemy_display_state = self.enemy_display_states.state(unit);
+    for (&slot, (unit, enemy)) in slots.iter().zip(enemies_and_unit) {
+        let enemy_display_state = enemy_display_states.state(unit);
 
-            if !enemy_display_state.is_visible() {
-                continue;
-            }
+        if !enemy_display_state.is_visible() {
+            continue;
+        }
 
-            let [gauge_area, _, body_area] = Layout::vertical([
-                Constraint::Length(1),
-                Constraint::Length(1),
-                Constraint::Fill(1),
-            ])
-            .areas(slot);
+        let [gauge_area, _, body_area] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+        ])
+        .areas(slot);
 
-            LineGauge::default()
-                .ratio(enemy_display_state.displayed_hp_ratio(enemy.vitals.hp.max))
-                .label("")
-                .filled_style(Style::new().fg(Color::Green))
-                .unfilled_style(Style::new().fg(Color::DarkGray))
-                .render(gauge_area, buf);
+        LineGauge::default()
+            .ratio(enemy_display_state.displayed_hp_ratio(enemy.vitals.hp.max))
+            .label("")
+            .filled_style(Style::new().fg(Color::Green))
+            .unfilled_style(Style::new().fg(Color::DarkGray))
+            .render(gauge_area, buf);
 
-            // 背の低い敵も足元が揃うように、アートを下端に寄せる
-            if enemy_display_state.is_art_visible(now) {
-                let art = enemy.art();
-                let [art_area] = Layout::vertical([Constraint::Length(art.height())])
-                    .flex(Flex::End)
-                    .areas(body_area);
-                Paragraph::new(art.lines).render(art_area, buf);
-            }
+        // 背の低い敵も足元が揃うように、アートを下端に寄せる
+        if enemy_display_state.is_art_visible(now) {
+            let art = enemy.art();
+            let [art_area] = Layout::vertical([Constraint::Length(art.height())])
+                .flex(Flex::End)
+                .areas(body_area);
+            Paragraph::new(art.lines).render(art_area, buf);
         }
     }
 }
