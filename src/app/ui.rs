@@ -1,6 +1,7 @@
 use super::battle::{BattleResult, GameUnit};
 use super::display_state::{EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt};
+use super::party::PartyMember;
 use super::{App, BattlePhase, Command};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
@@ -37,9 +38,11 @@ impl Widget for &App {
         let bottom_area = bottom_area.offset(shake);
 
         // ステータスに応じて文字色を変更する
-        let fg_color = if self.player.is_dead {
+        // TODO: パーティー全員分の表示。今は先頭の1人だけ
+        let leader = self.leader();
+        let fg_color = if leader.is_dead {
             DEAD_COLOR
-        } else if self.player.vitals.is_critical() {
+        } else if leader.vitals.is_critical() {
             CRITICAL_COLOR
         } else {
             Color::White
@@ -104,10 +107,21 @@ impl Widget for &App {
 
 // TODO: Appから切り出す
 impl App {
+    /// パーティーの先頭
+    fn leader(&self) -> &PartyMember {
+        self.world
+            .party_members
+            .first()
+            .expect("パーティーは必ず1人以上いる")
+    }
+
     fn render_status(&self, area: Rect, buf: &mut Buffer) {
-        let name = Line::from(self.player.data.name.as_str());
-        let hp = Line::from(format!("HP: {hp}", hp = self.player.vitals.hp.current));
-        let mp = Line::from(format!("MP: {mp}", mp = self.player.vitals.mp.current));
+        let leader = self.leader();
+        let name = Line::from(self.world.name(GameUnit::Party {
+            member_id: leader.id,
+        }));
+        let hp = Line::from(format!("HP: {hp}", hp = leader.vitals.hp.current));
+        let mp = Line::from(format!("MP: {mp}", mp = leader.vitals.mp.current));
 
         let content_width = [&name, &hp, &mp]
             .into_iter()
@@ -122,7 +136,7 @@ impl App {
 
     fn render_enemies(&self, area: Rect, now: Instant, buf: &mut Buffer) {
         let enemies_and_unit: Vec<(GameUnit, &Enemy)> =
-            self.enemy_groups.enemies_with_unit().collect();
+            self.world.enemy_groups.enemies_with_unit().collect();
 
         // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
         let height = enemies_and_unit

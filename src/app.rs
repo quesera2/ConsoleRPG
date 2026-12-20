@@ -2,21 +2,19 @@ mod battle;
 mod display_state;
 mod enemies;
 mod input;
-mod player;
+mod party;
 mod rule;
 mod status;
 mod timer;
 mod ui;
+mod world;
 
-use battle::{
-    ActionDetail, BattleResult, Effect, GameAction, GameUnit, Target, apply, check_battle_result,
-    resolve_turn,
-};
+use battle::{ActionDetail, BattleResult, Effect, GameAction, GameUnit, Target, resolve_turn};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
-use player::{Player, PlayerData};
+use party::{PartyData, PartyMemberId};
 use rand::{
     SeedableRng,
     rngs::{StdRng, SysRng},
@@ -27,6 +25,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
 use timer::BlinkTimer;
+use world::World;
 
 const TICK_RATE: u64 = 30;
 const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
@@ -36,8 +35,7 @@ const MESSAGE_INTERVAL: Duration = Duration::from_millis(400);
 const PAGE_BREAK_INTERVAL: Duration = Duration::from_millis(600);
 
 pub struct App {
-    player: Player,
-    enemy_groups: Vec<EnemyGroup>,
+    world: World,
     battle_phase: BattlePhase,
     party_display_state: PartyDisplayState,
     enemy_display_states: HashMap<GameUnit, EnemyDisplayState>,
@@ -54,7 +52,8 @@ impl Default for App {
             .enemies_with_unit()
             .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
             .collect();
-        let player_data = PlayerData::new(
+        let party_data = vec![PartyData::new(
+            PartyMemberId(1),
             "ゆうしゃ".to_string(),
             Vitals {
                 hp: Pool::full(30),
@@ -68,11 +67,10 @@ impl Default for App {
                 dexterity: 14,
                 charisma: 9,
             },
-        );
+        )];
 
         Self {
-            player: Player::new(player_data),
-            enemy_groups,
+            world: World::new(party_data, enemy_groups),
             party_display_state: PartyDisplayState::new(),
             enemy_display_states,
             battle_phase: BattlePhase::CommandSelect {
@@ -101,7 +99,7 @@ impl App {
             self.apply_effect(effect, now);
         }
 
-        for (unit, enemy) in self.enemy_groups.enemies_with_unit() {
+        for (unit, enemy) in self.world.enemy_groups.enemies_with_unit() {
             let display_state = self.enemy_display_states.state_mut(unit);
 
             display_state.update_displayed_hp(enemy.vitals.hp.current, now);
@@ -158,14 +156,14 @@ impl App {
         let target = effect.target();
 
         // Effect を反映する前後の状態を保持しておき、変化が起きたらその時間を保持する
-        let previous_hp = target.hp(&self.player, &self.enemy_groups);
-        apply(&mut self.player, &mut self.enemy_groups, &effect);
-        let after_hp = target.hp(&self.player, &self.enemy_groups);
+        let previous_hp = self.world.hp(target);
+        self.world.apply(effect);
+        let after_hp = self.world.hp(target);
 
         let reason = HpChangedReason::between(previous_hp.current, after_hp.current);
         if let Some(reason) = reason {
             match target {
-                GameUnit::Player => {
+                GameUnit::Party { .. } => {
                     self.party_display_state.record_hp_change(reason, now);
                 }
                 GameUnit::Enemy { .. } => {
@@ -182,7 +180,8 @@ impl App {
     }
 
     fn active_enemy_groups(&self) -> Vec<&EnemyGroup> {
-        self.enemy_groups
+        self.world
+            .enemy_groups
             .iter()
             .filter(|g| !g.is_terminated())
             .collect()
@@ -266,12 +265,18 @@ impl App {
                     return;
                 };
                 let group_id = group.id;
+                // TODO: 全員分のコマンド入力。今はパーティーの先頭だけが行動する
+                let member_id = self
+                    .world
+                    .party_members
+                    .first()
+                    .expect("パーティーは必ず1人以上いる")
+                    .id;
                 self.battle_phase = BattlePhase::DisplayBattleMessage {
                     pending_events: resolve_turn(
-                        &self.player,
-                        &self.enemy_groups,
+                        &self.world,
                         GameAction {
-                            actor: GameUnit::Player,
+                            actor: GameUnit::Party { member_id },
                             action_detail: ActionDetail::Attack(Target::EnemyGroup(group_id)),
                         },
                         &mut self.rng,
@@ -301,7 +306,7 @@ impl App {
         match input {
             GameInput::Confirm => {
                 if show_next {
-                    match check_battle_result(&self.player, &self.enemy_groups) {
+                    match self.world.check_battle_result() {
                         Some(result) => {
                             self.battle_phase = BattlePhase::DisplayBattleResult {
                                 battle_result: result,
@@ -508,7 +513,12 @@ mod tests {
     #[test]
     fn confirm_in_display_message_moves_to_win_result_when_all_enemies_defeated() {
         let mut app = all_messages_shown_app();
-        for enemy in app.enemy_groups.iter_mut().flat_map(|g| &mut g.enemies) {
+        for enemy in app
+            .world
+            .enemy_groups
+            .iter_mut()
+            .flat_map(|g| &mut g.enemies)
+        {
             enemy.is_dead = true;
         }
 
@@ -524,9 +534,11 @@ mod tests {
     }
 
     #[test]
-    fn confirm_in_display_message_moves_to_lose_result_when_player_defeated() {
+    fn confirm_in_display_message_moves_to_lose_result_when_all_members_defeated() {
         let mut app = all_messages_shown_app();
-        app.player.is_dead = true;
+        for member in &mut app.world.party_members {
+            member.is_dead = true;
+        }
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
@@ -710,19 +722,22 @@ mod tests {
             ],
             vec![],
         );
-        let full_hp = app.enemy_groups[0].enemies[0].vitals.hp.current;
+        let full_hp = app.world.enemy_groups[0].enemies[0].vitals.hp.current;
 
         // 1行目が出た時点では、まだ HP は変わらない
         let first_shown_at = base + INITIAL_MESSAGE_INTERVAL + ONE_MS;
         app.update(first_shown_at);
         assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
-        assert_eq!(app.enemy_groups[0].enemies[0].vitals.hp.current, full_hp);
+        assert_eq!(
+            app.world.enemy_groups[0].enemies[0].vitals.hp.current,
+            full_hp
+        );
 
         // ダメージの行が出た瞬間に HP が減る
         app.update(first_shown_at + MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0.len(), 2);
         assert_eq!(
-            app.enemy_groups[0].enemies[0].vitals.hp.current,
+            app.world.enemy_groups[0].enemies[0].vitals.hp.current,
             full_hp - 5
         );
     }

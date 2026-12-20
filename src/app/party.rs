@@ -2,15 +2,17 @@ use super::status::{Status, Vitals};
 
 /// フィールド（実装しない）のプレイヤーの状態
 #[derive(Clone, Eq, PartialEq)]
-pub(super) struct PlayerData {
+pub(super) struct PartyData {
+    pub(super) id: PartyMemberId,
     pub(super) name: String,
     pub(super) vitals: Vitals,
     pub(super) status: Status,
 }
 
-impl PlayerData {
-    pub(super) fn new(name: String, vitals: Vitals, status: Status) -> Self {
+impl PartyData {
+    pub(super) fn new(id: PartyMemberId, name: String, vitals: Vitals, status: Status) -> Self {
         Self {
+            id,
             name,
             vitals,
             status,
@@ -18,21 +20,24 @@ impl PlayerData {
     }
 }
 
-/// 戦闘中のプレイヤーの状態
+#[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
+pub(super) struct PartyMemberId(pub(super) u8);
+
+/// 戦闘中メンバーの状態
 #[derive(Clone, Eq, PartialEq)]
-pub(super) struct Player {
+pub(super) struct PartyMember {
+    pub(super) id: PartyMemberId,
     pub(super) vitals: Vitals,
     pub(super) status: Status,
-    pub(super) data: PlayerData,
     pub(super) is_dead: bool,
 }
 
-impl Player {
-    pub(super) fn new(player_data: PlayerData) -> Self {
+impl PartyMember {
+    pub(super) fn new(player_data: &PartyData) -> Self {
         Self {
+            id: player_data.id,
             vitals: player_data.vitals,
             status: player_data.status,
-            data: player_data,
             is_dead: false,
         }
     }
