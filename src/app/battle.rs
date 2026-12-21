@@ -5,7 +5,6 @@ use super::rule::{AttackResult, attack, choose_target};
 use super::world::World;
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
-use std::iter::once;
 
 /// 行動対象を示す
 #[derive(Copy, Clone)]
@@ -101,7 +100,7 @@ impl<'a> TurnResolver<'a> {
 
 pub(super) fn resolve_turn(
     world: &World,
-    player_game_action: GameAction,
+    party_game_actions: &[GameAction],
     rng: &mut StdRng,
 ) -> VecDeque<BattleEvent> {
     let mut resolver = TurnResolver::new(world.clone(), rng);
@@ -117,7 +116,11 @@ pub(super) fn resolve_turn(
         .collect();
 
     //TODO: 素早さ順に並び替える、今は単純につなぎ合わせただけ
-    let actions: Vec<GameAction> = once(player_game_action).chain(enemies_actions).collect();
+    let actions: Vec<GameAction> = party_game_actions
+        .iter()
+        .copied()
+        .chain(enemies_actions)
+        .collect();
 
     // それぞれの行動を適用する
     for action in actions {

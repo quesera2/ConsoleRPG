@@ -41,7 +41,6 @@ pub struct App {
     enemy_display_states: HashMap<GameUnit, EnemyDisplayState>,
     // 終了フラグ
     should_quit: bool,
-    cursor_position: CursorPosition,
     rng: StdRng,
 }
 
@@ -91,11 +90,11 @@ impl Default for App {
             world: World::new(party_data, enemy_groups),
             party_display_state: PartyDisplayState::new(),
             enemy_display_states,
-            battle_phase: BattlePhase::CommandSelect {
+            battle_phase: BattlePhase::PartyCommandSelect {
                 blink_timer: BlinkTimer::start(),
+                cursor_position: 0,
             },
             should_quit: false,
-            cursor_position: CursorPosition::default(),
             rng: StdRng::try_from_rng(&mut SysRng).expect("起動時に乱数のシードを取得できるはず"),
         }
     }
@@ -128,8 +127,8 @@ impl App {
     /// メッセージ表示以外の BattlePhase では None を返す
     fn advance_message(&mut self, now: Instant) -> Option<Effect> {
         match &mut self.battle_phase {
-            BattlePhase::CommandSelect { .. }
-            | BattlePhase::AttackEnemySelect { .. }
+            BattlePhase::PartyCommandSelect { .. }
+            | BattlePhase::MemberCommandInput { .. }
             | BattlePhase::DisplayBattleResult { .. } => None,
             BattlePhase::DisplayBattleMessage {
                 pending_events,
@@ -205,6 +204,23 @@ impl App {
             .collect()
     }
 
+    /// 現在コマンド入力中のメンバーIDを返す
+    /// 入力中でない場合、すべてのキャラの入力が決まっている場合はNone
+    fn current_input_member(&self) -> Option<PartyMemberId> {
+        match &self.battle_phase {
+            BattlePhase::MemberCommandInput {
+                selected_commands, ..
+            } => self
+                .world
+                .living_members()
+                .map(|m| m.id)
+                .nth(selected_commands.len()),
+            BattlePhase::PartyCommandSelect { .. }
+            | BattlePhase::DisplayBattleMessage { .. }
+            | BattlePhase::DisplayBattleResult { .. } => None,
+        }
+    }
+
     fn handle_events() -> io::Result<Option<Input>> {
         if event::poll(TICK_INTERVAL)? {
             let event = event::read()?;
@@ -218,11 +234,33 @@ impl App {
         let Some(input) = input else { return };
         match input {
             Input::System(SystemInput::Quit) => self.should_quit = true,
-            Input::Game(game_input) => match self.battle_phase {
-                BattlePhase::CommandSelect { .. } => self.handle_command_select_input(game_input),
-                BattlePhase::AttackEnemySelect { .. } => self.handle_enemy_select_input(game_input),
+            Input::Game(game_input) => match &self.battle_phase {
+                BattlePhase::PartyCommandSelect {
+                    cursor_position, ..
+                } => self.handle_party_command_select_input(*cursor_position, game_input),
+                BattlePhase::MemberCommandInput {
+                    selected_phase,
+                    selected_commands,
+                    ..
+                } => match selected_phase {
+                    MemberCommandInputPhase::CommandSelect { cursor_position } => self
+                        .handle_member_command_select_input(
+                            *cursor_position,
+                            selected_commands.clone(),
+                            game_input,
+                        ),
+                    MemberCommandInputPhase::AttackEnemySelect {
+                        selected_command,
+                        cursor_position,
+                    } => self.handle_enemy_select_input(
+                        *cursor_position,
+                        *selected_command,
+                        selected_commands.clone(),
+                        game_input,
+                    ),
+                },
                 BattlePhase::DisplayBattleMessage { show_next, .. } => {
-                    self.handle_command_display_battle_message(show_next, game_input)
+                    self.handle_command_display_battle_message(*show_next, game_input)
                 }
                 BattlePhase::DisplayBattleResult { .. } => {
                     self.handle_command_display_result_message(game_input)
@@ -231,91 +269,189 @@ impl App {
         }
     }
 
-    fn handle_command_select_input(&mut self, input: GameInput) {
-        let previous_cursor_position = self.cursor_position.command_position;
+    /// パーティー全体のコマンド入力
+    fn handle_party_command_select_input(&mut self, cursor_position: usize, input: GameInput) {
+        let mut new_cursor_position = cursor_position;
         match input {
             GameInput::Up => {
-                self.cursor_position.command_position =
-                    self.cursor_position.command_position.saturating_sub(1)
+                new_cursor_position = cursor_position.saturating_sub(1);
             }
             GameInput::Down => {
-                self.cursor_position.command_position =
-                    (self.cursor_position.command_position + 1).min(Command::ALL.len() - 1)
+                new_cursor_position = (cursor_position + 1).min(PartyCommand::ALL.len() - 1);
             }
             GameInput::Confirm => {
-                let Some(current_command) = Command::ALL.get(self.cursor_position.command_position)
-                else {
+                let Some(current_command) = PartyCommand::ALL.get(cursor_position) else {
                     return;
                 };
                 match current_command {
-                    Command::Attack => {
-                        self.battle_phase = BattlePhase::AttackEnemySelect {
+                    PartyCommand::Fight => {
+                        self.battle_phase = BattlePhase::MemberCommandInput {
                             blink_timer: BlinkTimer::start(),
-                        }
+                            selected_phase: MemberCommandInputPhase::CommandSelect {
+                                cursor_position: 0,
+                            },
+                            selected_commands: vec![],
+                        };
+                        return;
                     }
-                    Command::Magic | Command::Flee => {}
+                    PartyCommand::Flee => {}
                 }
             }
             GameInput::Left | GameInput::Right | GameInput::Cancel => {}
         }
-        if previous_cursor_position != self.cursor_position.command_position {
-            self.battle_phase = BattlePhase::CommandSelect {
+        if new_cursor_position != cursor_position {
+            self.battle_phase = BattlePhase::PartyCommandSelect {
                 blink_timer: BlinkTimer::start(),
+                cursor_position: new_cursor_position,
             };
         }
     }
 
-    fn handle_enemy_select_input(&mut self, input: GameInput) {
-        let previous_cursor_position = self.cursor_position.enemy_group_position;
-        let groups = self.active_enemy_groups();
-        debug_assert!(!groups.is_empty(), "敵選択時、必ず１グループ以上存在する");
+    /// パーティーキャラのコマンド
+    fn handle_member_command_select_input(
+        &mut self,
+        cursor_position: usize,
+        mut selected_commands: Vec<GameAction>,
+        input: GameInput,
+    ) {
+        let mut new_cursor_position = cursor_position;
         match input {
             GameInput::Up => {
-                self.cursor_position.enemy_group_position =
-                    self.cursor_position.enemy_group_position.saturating_sub(1)
+                new_cursor_position = cursor_position.saturating_sub(1);
             }
             GameInput::Down => {
-                self.cursor_position.enemy_group_position =
-                    (self.cursor_position.enemy_group_position + 1).min(groups.len() - 1)
+                new_cursor_position = (cursor_position + 1).min(MemberCommand::ALL.len() - 1);
             }
             GameInput::Confirm => {
-                let Some(group) = groups.get(self.cursor_position.enemy_group_position) else {
+                let Some(current_command) = MemberCommand::ALL.get(cursor_position) else {
                     return;
                 };
-                let group_id = group.id;
-                // TODO: 全員分のコマンド入力。今はパーティーの先頭だけが行動する
-                let member_id = self
-                    .world
-                    .party_members
-                    .first()
-                    .expect("パーティーは必ず1人以上いる")
-                    .id;
-                self.battle_phase = BattlePhase::DisplayBattleMessage {
-                    pending_events: resolve_turn(
-                        &self.world,
-                        GameAction {
-                            actor: GameUnit::Party { member_id },
-                            action_detail: ActionDetail::Attack(Target::EnemyGroup(group_id)),
-                        },
-                        &mut self.rng,
-                    ),
-                    messages: Vec::new(),
-                    last_shown_at: Instant::now(),
-                    show_next: false,
-                    blink_timer: BlinkTimer::start(),
-                };
-                return;
+                match current_command {
+                    MemberCommand::Attack => {
+                        self.battle_phase = BattlePhase::MemberCommandInput {
+                            blink_timer: BlinkTimer::start(),
+                            selected_phase: MemberCommandInputPhase::AttackEnemySelect {
+                                selected_command: *current_command,
+                                cursor_position: 0,
+                            },
+                            selected_commands,
+                        };
+                        return;
+                    }
+                    MemberCommand::Magic | MemberCommand::Guard | MemberCommand::Item => {}
+                }
             }
             GameInput::Cancel => {
-                self.battle_phase = BattlePhase::CommandSelect {
-                    blink_timer: BlinkTimer::start(),
-                };
+                match selected_commands.pop() {
+                    Some(_) => {
+                        self.battle_phase = BattlePhase::MemberCommandInput {
+                            blink_timer: BlinkTimer::start(),
+                            selected_phase: MemberCommandInputPhase::CommandSelect {
+                                cursor_position: 0,
+                            },
+                            selected_commands,
+                        };
+                    }
+                    None => {
+                        self.battle_phase = BattlePhase::PartyCommandSelect {
+                            blink_timer: BlinkTimer::start(),
+                            cursor_position: 0,
+                        }
+                    }
+                }
+                return;
             }
             GameInput::Left | GameInput::Right => {}
         }
-        if previous_cursor_position != self.cursor_position.enemy_group_position {
-            self.battle_phase = BattlePhase::AttackEnemySelect {
+        if new_cursor_position != cursor_position {
+            self.battle_phase = BattlePhase::MemberCommandInput {
                 blink_timer: BlinkTimer::start(),
+                selected_phase: MemberCommandInputPhase::CommandSelect {
+                    cursor_position: new_cursor_position,
+                },
+                selected_commands,
+            };
+        }
+    }
+
+    /// 敵選択
+    fn handle_enemy_select_input(
+        &mut self,
+        cursor_position: usize,
+        selected_command: MemberCommand,
+        mut selected_commands: Vec<GameAction>,
+        input: GameInput,
+    ) {
+        let mut new_cursor_position = cursor_position;
+        let groups = self.active_enemy_groups();
+        debug_assert!(!groups.is_empty(), "敵選択時、必ず１グループ以上存在する");
+        match input {
+            GameInput::Up => new_cursor_position = cursor_position.saturating_sub(1),
+            GameInput::Down => new_cursor_position = (cursor_position + 1).min(groups.len() - 1),
+            GameInput::Confirm => {
+                let Some(group) = groups.get(cursor_position) else {
+                    return;
+                };
+                let Some(member_id) = self.current_input_member() else {
+                    return;
+                };
+                selected_commands.push(GameAction {
+                    actor: GameUnit::Party { member_id },
+                    action_detail: ActionDetail::Attack(Target::EnemyGroup(group.id)),
+                });
+
+                // まだ未入力のメンバーを探す
+                match self
+                    .world
+                    .living_members()
+                    .skip_while(|m| m.id != member_id)
+                    .nth(1)
+                {
+                    Some(_) => {
+                        // 次のメンバーを入力
+                        self.battle_phase = BattlePhase::MemberCommandInput {
+                            blink_timer: BlinkTimer::start(),
+                            selected_phase: MemberCommandInputPhase::CommandSelect {
+                                cursor_position: 0,
+                            },
+                            selected_commands,
+                        };
+                    }
+                    None => {
+                        // 戦闘へ
+                        self.battle_phase = BattlePhase::DisplayBattleMessage {
+                            pending_events: resolve_turn(
+                                &self.world,
+                                &selected_commands,
+                                &mut self.rng,
+                            ),
+                            messages: Vec::new(),
+                            last_shown_at: Instant::now(),
+                            show_next: false,
+                            blink_timer: BlinkTimer::start(),
+                        };
+                    }
+                }
+                return;
+            }
+            GameInput::Cancel => {
+                self.battle_phase = BattlePhase::MemberCommandInput {
+                    blink_timer: BlinkTimer::start(),
+                    selected_phase: MemberCommandInputPhase::CommandSelect { cursor_position: 0 },
+                    selected_commands,
+                };
+                return;
+            }
+            GameInput::Left | GameInput::Right => {}
+        }
+        if new_cursor_position != cursor_position {
+            self.battle_phase = BattlePhase::MemberCommandInput {
+                blink_timer: BlinkTimer::start(),
+                selected_phase: MemberCommandInputPhase::AttackEnemySelect {
+                    selected_command,
+                    cursor_position: new_cursor_position,
+                },
+                selected_commands,
             };
         }
     }
@@ -332,9 +468,9 @@ impl App {
                             };
                         }
                         None => {
-                            self.cursor_position.reset();
-                            self.battle_phase = BattlePhase::CommandSelect {
+                            self.battle_phase = BattlePhase::PartyCommandSelect {
                                 blink_timer: BlinkTimer::start(),
+                                cursor_position: 0,
                             };
                         }
                     }
@@ -379,10 +515,17 @@ impl BattleEvent {
 }
 
 enum BattlePhase {
-    /// コマンド選択
-    CommandSelect { blink_timer: BlinkTimer },
-    /// こうげきの敵選択
-    AttackEnemySelect { blink_timer: BlinkTimer },
+    /// パーティーコマンド選択
+    PartyCommandSelect {
+        blink_timer: BlinkTimer,
+        cursor_position: usize,
+    },
+    /// キャラコマンド選択
+    MemberCommandInput {
+        blink_timer: BlinkTimer,
+        selected_phase: MemberCommandInputPhase,
+        selected_commands: Vec<GameAction>,
+    },
     /// 戦闘メッセージ表示
     DisplayBattleMessage {
         /// 未処理イベント
@@ -403,34 +546,55 @@ enum BattlePhase {
     },
 }
 
-enum Command {
-    Attack,
-    Magic,
+enum MemberCommandInputPhase {
+    CommandSelect {
+        cursor_position: usize,
+    },
+    AttackEnemySelect {
+        selected_command: MemberCommand,
+        cursor_position: usize,
+    },
+}
+
+enum PartyCommand {
+    Fight,
     Flee,
 }
 
-impl Command {
-    const ALL: [Command; 3] = [Command::Attack, Command::Magic, Command::Flee];
+impl PartyCommand {
+    const ALL: [PartyCommand; 2] = [PartyCommand::Fight, PartyCommand::Flee];
 
     fn display_name(&self) -> &'static str {
         match self {
-            Command::Attack => "たたかう",
-            Command::Magic => "じゅもん",
-            Command::Flee => "にげる",
+            PartyCommand::Fight => "たたかう",
+            PartyCommand::Flee => "にげる",
         }
     }
 }
 
-#[derive(Default)]
-struct CursorPosition {
-    command_position: usize,
-    enemy_group_position: usize,
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum MemberCommand {
+    Attack,
+    Magic,
+    Guard,
+    Item,
 }
 
-impl CursorPosition {
-    fn reset(&mut self) {
-        self.command_position = 0;
-        self.enemy_group_position = 0;
+impl MemberCommand {
+    const ALL: [MemberCommand; 4] = [
+        MemberCommand::Attack,
+        MemberCommand::Magic,
+        MemberCommand::Guard,
+        MemberCommand::Item,
+    ];
+
+    fn display_name(&self) -> &'static str {
+        match self {
+            MemberCommand::Attack => "こうげき",
+            MemberCommand::Magic => "じゅもん",
+            MemberCommand::Guard => "ぼうぎょ",
+            MemberCommand::Item => "どうぐ",
+        }
     }
 }
 
@@ -446,71 +610,185 @@ mod tests {
         assert!(app.should_quit);
     }
 
+    // --- パーティーコマンド選択 ---
+
     #[test]
-    fn down_moves_command_cursor() {
+    fn down_moves_party_command_cursor() {
         let mut app = App::default();
         app.handle_input(Some(Input::Game(GameInput::Down)));
-        assert_eq!(app.cursor_position.command_position, 1);
+        assert_eq!(party_command_cursor(&app), 1);
     }
 
     #[test]
-    fn up_moves_command_cursor() {
-        let mut app = App::default();
-        app.cursor_position.command_position = 1;
+    fn up_moves_party_command_cursor() {
+        let mut app = party_command_app(1);
         app.handle_input(Some(Input::Game(GameInput::Up)));
-        assert_eq!(app.cursor_position.command_position, 0);
+        assert_eq!(party_command_cursor(&app), 0);
     }
 
     #[test]
     fn up_at_top_stays_at_top() {
         let mut app = App::default();
         app.handle_input(Some(Input::Game(GameInput::Up)));
-        assert_eq!(app.cursor_position.command_position, 0);
+        assert_eq!(party_command_cursor(&app), 0);
     }
 
     #[test]
     fn down_at_bottom_stays_at_bottom() {
-        let mut app = App::default();
-        let last = Command::ALL.len() - 1;
-        app.cursor_position.command_position = last;
+        let last = PartyCommand::ALL.len() - 1;
+        let mut app = party_command_app(last);
         app.handle_input(Some(Input::Game(GameInput::Down)));
-        assert_eq!(app.cursor_position.command_position, last);
+        assert_eq!(party_command_cursor(&app), last);
     }
 
     #[test]
-    fn confirm_attack_moves_to_enemy_select() {
+    fn confirm_fight_moves_to_member_command_select_with_empty_stack() {
         let mut app = App::default();
         // 初期位置は先頭の「たたかう」
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
+        let (phase, selected_commands) = member_command_input(&app);
         assert!(matches!(
-            app.battle_phase,
-            BattlePhase::AttackEnemySelect { .. }
+            phase,
+            MemberCommandInputPhase::CommandSelect { cursor_position: 0 }
+        ));
+        assert!(selected_commands.is_empty());
+        assert_eq!(app.current_input_member(), Some(member_id(&app, 0)));
+    }
+
+    // --- キャラコマンド選択 ---
+
+    #[test]
+    fn down_in_member_command_select_moves_cursor_and_keeps_stack() {
+        let app = App::default();
+        let stack = vec![attack_action(&app, 0)];
+        let mut app = member_command_app(
+            MemberCommandInputPhase::CommandSelect { cursor_position: 0 },
+            stack,
+        );
+        app.handle_input(Some(Input::Game(GameInput::Down)));
+        let (phase, selected_commands) = member_command_input(&app);
+        assert!(matches!(
+            phase,
+            MemberCommandInputPhase::CommandSelect { cursor_position: 1 }
+        ));
+        assert_eq!(selected_commands.len(), 1);
+    }
+
+    #[test]
+    fn confirm_attack_in_member_command_select_moves_to_enemy_select() {
+        let mut app = member_command_app(
+            MemberCommandInputPhase::CommandSelect { cursor_position: 0 },
+            vec![],
+        );
+        // 初期位置は先頭の「こうげき」
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+        let (phase, _) = member_command_input(&app);
+        assert!(matches!(
+            phase,
+            MemberCommandInputPhase::AttackEnemySelect {
+                selected_command: MemberCommand::Attack,
+                cursor_position: 0,
+            }
         ));
     }
 
     #[test]
-    fn cancel_in_enemy_select_returns_to_command_select() {
-        let mut app = App {
-            battle_phase: BattlePhase::AttackEnemySelect {
-                blink_timer: BlinkTimer::start(),
-            },
-            ..App::default()
-        };
+    fn cancel_in_first_member_command_select_returns_to_party_command_select() {
+        let mut app = member_command_app(
+            MemberCommandInputPhase::CommandSelect { cursor_position: 1 },
+            vec![],
+        );
         app.handle_input(Some(Input::Game(GameInput::Cancel)));
+        assert_eq!(party_command_cursor(&app), 0);
+    }
+
+    #[test]
+    fn cancel_in_second_member_command_select_pops_and_returns_to_previous_member() {
+        let app = App::default();
+        let stack = vec![attack_action(&app, 0)];
+        let mut app = member_command_app(
+            MemberCommandInputPhase::CommandSelect { cursor_position: 1 },
+            stack,
+        );
+        assert_eq!(app.current_input_member(), Some(member_id(&app, 1)));
+
+        app.handle_input(Some(Input::Game(GameInput::Cancel)));
+
+        let (phase, selected_commands) = member_command_input(&app);
         assert!(matches!(
-            app.battle_phase,
-            BattlePhase::CommandSelect { .. }
+            phase,
+            MemberCommandInputPhase::CommandSelect { cursor_position: 0 }
+        ));
+        assert!(selected_commands.is_empty());
+        assert_eq!(app.current_input_member(), Some(member_id(&app, 0)));
+    }
+
+    // --- 敵選択 ---
+
+    #[test]
+    fn down_in_enemy_select_moves_cursor() {
+        let mut app = member_command_app(enemy_select(0), vec![]);
+        // 初期の敵は1グループだけなので、カーソルを動かせるよう2グループ目を足す
+        let mut second_group = app.world.enemy_groups[0].clone();
+        second_group.id = EnemyGroupId(1);
+        app.world.enemy_groups.push(second_group);
+
+        app.handle_input(Some(Input::Game(GameInput::Down)));
+        let (phase, _) = member_command_input(&app);
+        assert!(matches!(
+            phase,
+            MemberCommandInputPhase::AttackEnemySelect {
+                cursor_position: 1,
+                ..
+            }
         ));
     }
 
     #[test]
-    fn confirm_in_enemy_select_moves_to_display_message() {
-        let mut app = App {
-            battle_phase: BattlePhase::AttackEnemySelect {
-                blink_timer: BlinkTimer::start(),
-            },
-            ..App::default()
-        };
+    fn cancel_in_enemy_select_returns_to_same_member_command_select() {
+        let app = App::default();
+        let stack = vec![attack_action(&app, 0)];
+        let mut app = member_command_app(enemy_select(1), stack);
+        app.handle_input(Some(Input::Game(GameInput::Cancel)));
+        let (phase, selected_commands) = member_command_input(&app);
+        assert!(matches!(
+            phase,
+            MemberCommandInputPhase::CommandSelect { cursor_position: 0 }
+        ));
+        // 決定済みの行動は捨てない
+        assert_eq!(selected_commands.len(), 1);
+    }
+
+    #[test]
+    fn confirm_in_enemy_select_pushes_action_and_moves_to_next_member() {
+        let mut app = member_command_app(enemy_select(0), vec![]);
+        let first = member_id(&app, 0);
+        let group_id = app.world.enemy_groups[0].id;
+
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+
+        let (phase, selected_commands) = member_command_input(&app);
+        assert!(matches!(
+            phase,
+            MemberCommandInputPhase::CommandSelect { cursor_position: 0 }
+        ));
+        assert_eq!(selected_commands.len(), 1);
+        assert_eq!(
+            selected_commands[0].actor,
+            GameUnit::Party { member_id: first }
+        );
+        assert!(matches!(
+            selected_commands[0].action_detail,
+            ActionDetail::Attack(Target::EnemyGroup(id)) if id == group_id
+        ));
+        assert_eq!(app.current_input_member(), Some(member_id(&app, 1)));
+    }
+
+    #[test]
+    fn confirm_in_enemy_select_by_last_member_moves_to_display_message() {
+        let app = App::default();
+        let stack = vec![attack_action(&app, 0)];
+        let mut app = member_command_app(enemy_select(0), stack);
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
             app.battle_phase,
@@ -519,13 +797,28 @@ mod tests {
     }
 
     #[test]
-    fn confirm_in_display_message_returns_to_command_select() {
-        let mut app = all_messages_shown_app();
+    fn dead_member_is_skipped_in_command_input() {
+        let mut app = member_command_app(enemy_select(0), vec![]);
+        app.world.party_members[0].is_dead = true;
+        // 先頭が死んでいるので、2人目から入力する
+        assert_eq!(app.current_input_member(), Some(member_id(&app, 1)));
+
+        // 生きているのは2人目だけなので、決定したらターン解決へ進む
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
             app.battle_phase,
-            BattlePhase::CommandSelect { .. }
+            BattlePhase::DisplayBattleMessage { .. }
         ));
+    }
+
+    // --- メッセージ表示 ---
+
+    #[test]
+    fn confirm_in_display_message_returns_to_party_command_select() {
+        let mut app = all_messages_shown_app();
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+        // カーソルは先頭から
+        assert_eq!(party_command_cursor(&app), 0);
     }
 
     #[test]
@@ -569,16 +862,75 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn confirm_in_display_message_resets_cursor_position() {
-        let mut app = all_messages_shown_app();
-        app.cursor_position = CursorPosition {
-            command_position: 1,
-            enemy_group_position: 1,
-        };
-        app.handle_input(Some(Input::Game(GameInput::Confirm)));
-        assert_eq!(app.cursor_position.command_position, 0);
-        assert_eq!(app.cursor_position.enemy_group_position, 0);
+    /// パーティーコマンド選択中の App を作るヘルパー
+    fn party_command_app(cursor_position: usize) -> App {
+        App {
+            battle_phase: BattlePhase::PartyCommandSelect {
+                blink_timer: BlinkTimer::start(),
+                cursor_position,
+            },
+            ..App::default()
+        }
+    }
+
+    /// キャラコマンド入力中の App を作るヘルパー
+    fn member_command_app(
+        selected_phase: MemberCommandInputPhase,
+        selected_commands: Vec<GameAction>,
+    ) -> App {
+        App {
+            battle_phase: BattlePhase::MemberCommandInput {
+                blink_timer: BlinkTimer::start(),
+                selected_phase,
+                selected_commands,
+            },
+            ..App::default()
+        }
+    }
+
+    /// 「こうげき」を選んだ後の敵選択
+    fn enemy_select(cursor_position: usize) -> MemberCommandInputPhase {
+        MemberCommandInputPhase::AttackEnemySelect {
+            selected_command: MemberCommand::Attack,
+            cursor_position,
+        }
+    }
+
+    /// パーティーコマンド選択のカーソル位置を取り出す
+    fn party_command_cursor(app: &App) -> usize {
+        match &app.battle_phase {
+            BattlePhase::PartyCommandSelect {
+                cursor_position, ..
+            } => *cursor_position,
+            _ => panic!("PartyCommandSelect ではない"),
+        }
+    }
+
+    /// キャラコマンド入力中の内側の状態と、決定済みの行動を取り出す
+    fn member_command_input(app: &App) -> (&MemberCommandInputPhase, &Vec<GameAction>) {
+        match &app.battle_phase {
+            BattlePhase::MemberCommandInput {
+                selected_phase,
+                selected_commands,
+                ..
+            } => (selected_phase, selected_commands),
+            _ => panic!("MemberCommandInput ではない"),
+        }
+    }
+
+    /// パーティーの index 番目のメンバーID
+    fn member_id(app: &App, index: usize) -> PartyMemberId {
+        app.world.party_members[index].id
+    }
+
+    /// パーティーの index 番目のメンバーが、先頭の敵グループを攻撃する行動
+    fn attack_action(app: &App, index: usize) -> GameAction {
+        GameAction {
+            actor: GameUnit::Party {
+                member_id: member_id(app, index),
+            },
+            action_detail: ActionDetail::Attack(Target::EnemyGroup(app.world.enemy_groups[0].id)),
+        }
     }
 
     #[test]

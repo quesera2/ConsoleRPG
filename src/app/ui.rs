@@ -2,13 +2,13 @@ use super::battle::{BattleResult, GameUnit};
 use super::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
 use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt};
 use super::world::World;
-use super::{App, BattlePhase, Command};
+use super::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect, Spacing};
 use ratatui::style::{Color, Style};
 use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, LineGauge, Padding, Paragraph, Widget};
+use ratatui::widgets::{Block, Clear, LineGauge, Padding, Paragraph, Widget};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -53,8 +53,9 @@ impl Widget for &App {
         } else {
             Color::White
         };
+        let window_style = style.fg(fg_color);
         for window_area in [status_area, bottom_area] {
-            buf.set_style(window_area, style.fg(fg_color));
+            buf.set_style(window_area, window_style);
         }
         render_status(&self.world, status_area, buf);
         render_enemies(
@@ -65,29 +66,59 @@ impl Widget for &App {
             buf,
         );
         match &self.battle_phase {
-            BattlePhase::CommandSelect { blink_timer } => {
-                render_command(
-                    blink_timer
-                        .is_on()
-                        .then_some(self.cursor_position.command_position),
+            BattlePhase::PartyCommandSelect {
+                blink_timer,
+                cursor_position,
+            } => {
+                render_party_command(
+                    blink_timer.is_on().then_some(*cursor_position),
                     bottom_area,
                     buf,
                 );
             }
-            BattlePhase::AttackEnemySelect { blink_timer } => {
-                render_command(
-                    Some(self.cursor_position.command_position),
-                    bottom_area,
-                    buf,
-                );
-                render_enemy_list(
-                    &self.active_enemy_groups(),
-                    blink_timer
-                        .is_on()
-                        .then_some(self.cursor_position.enemy_group_position),
-                    bottom_area,
-                    buf,
-                );
+            BattlePhase::MemberCommandInput {
+                blink_timer,
+                selected_phase,
+                ..
+            } => {
+                let name = self
+                    .current_input_member()
+                    .map(|member_id| self.world.name(GameUnit::Party { member_id }))
+                    .unwrap_or_default();
+                match selected_phase {
+                    MemberCommandInputPhase::CommandSelect { cursor_position } => {
+                        render_member_command(
+                            &name,
+                            blink_timer.is_on().then_some(*cursor_position),
+                            window_style,
+                            bottom_area,
+                            buf,
+                        );
+                    }
+                    MemberCommandInputPhase::AttackEnemySelect {
+                        selected_command,
+                        cursor_position,
+                    } => {
+                        // 選んだコマンドの位置には、点滅しないカーソルを残す
+                        let selected_position = MemberCommand::ALL
+                            .iter()
+                            .position(|c| c == selected_command);
+                        let member_command_width = render_member_command(
+                            &name,
+                            selected_position,
+                            window_style,
+                            bottom_area,
+                            buf,
+                        );
+                        render_enemy_list(
+                            &self.active_enemy_groups(),
+                            blink_timer.is_on().then_some(*cursor_position),
+                            member_command_width,
+                            bottom_area,
+                            buf,
+                        );
+                    }
+                }
             }
             BattlePhase::DisplayBattleMessage {
                 messages,
@@ -238,35 +269,111 @@ fn render_enemies(
     }
 }
 
-fn render_command(cursor_position: Option<usize>, area: Rect, buf: &mut Buffer) {
-    let command_width = compute_commands_width();
-    let [command_area] = Layout::horizontal([Constraint::Length(command_width)])
+/// パーティーコマンド（たたかう・にげる）の枠を、下部の領域の左端に描く
+fn render_party_command(cursor_position: Option<usize>, area: Rect, buf: &mut Buffer) {
+    let lines = command_lines(PartyCommand::ALL.iter().map(PartyCommand::display_name));
+    let width = lines_width(&lines) + 2;
+    let [command_area] = Layout::horizontal([Constraint::Length(width)])
         .flex(Flex::Start)
         .areas(area);
-    let command_list = Block::bordered().title("コマンド");
-    let command_inner = command_list.inner(command_area);
+    render_command_list(
+        Block::bordered().title("コマンド"),
+        lines,
+        cursor_position,
+        command_area,
+        buf,
+    );
+}
 
-    command_list.render(command_area, buf);
-    Paragraph::new(create_commands()).render(command_inner, buf);
+/// 入力中のメンバーの名前とキャラコマンドを、区切り線でつないだ1つの枠として描く
+///
+/// 下端を下部の領域にそろえ、収まらない分は上（戦闘エリア）にはみ出す。
+/// 描いた枠の幅を返す
+///
+/// ```text
+/// ┌────────┐
+/// │ゆうしゃ│
+/// ├────────┤
+/// │▶こうげき│
+/// │  じゅもん│
+/// │  ぼうぎょ│
+/// │  どうぐ  │
+/// └────────┘
+/// ```
+fn render_member_command(
+    name: &str,
+    cursor_position: Option<usize>,
+    window_style: Style,
+    area: Rect,
+    buf: &mut Buffer,
+) -> u16 {
+    let lines = command_lines(MemberCommand::ALL.iter().map(MemberCommand::display_name));
+    let name_line = Line::from(name).centered();
+
+    // 枠線2本 + 中身（コマンドと名前の長い方）
+    let width = (lines_width(&lines).max(lines_width(std::slice::from_ref(&name_line))) + 2)
+        .min(area.width);
+    let commands_height = u16::try_from(lines.len()).expect("コマンドの数は u16 に収まる") + 2;
+    // 名前の枠（中身1行）とコマンドの枠を、境目の枠線1行を重ねて並べる
+    let height = 3 + commands_height - 1;
+
+    // 下端をそろえて、はみ出す分は上に伸ばす。画面の外には出さない
+    let window_area = Rect {
+        x: area.x,
+        y: area.bottom().saturating_sub(height),
+        width,
+        height,
+    }
+    .intersection(*buf.area());
+
+    // 下にある敵の絵が透けないように、塗りつぶしてから描く
+    Clear.render(window_area, buf);
+    buf.set_style(window_area, window_style);
+
+    let [name_area, commands_area] =
+        Layout::vertical([Constraint::Length(3), Constraint::Length(commands_height)])
+            .spacing(Spacing::Overlap(1))
+            .areas(window_area);
+
+    // 重なった枠線を ├ ┤ につなげる
+    let block = Block::bordered().merge_borders(MergeStrategy::Exact);
+    let name_inner = block.inner(name_area);
+    block.clone().render(name_area, buf);
+    name_line.render(name_inner, buf);
+    render_command_list(block, lines, cursor_position, commands_area, buf);
+
+    width
+}
+
+/// 枠付きのコマンド一覧を描き、カーソル位置の行に ▶ を出す
+fn render_command_list(
+    block: Block,
+    lines: Vec<Line<'static>>,
+    cursor_position: Option<usize>,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    let inner = block.inner(area);
+    block.render(area, buf);
+    Paragraph::new(lines).render(inner, buf);
     if let Some(cursor_position) = cursor_position
-        && let Some(cursor_row) = command_inner.rows().nth(cursor_position)
+        && let Some(cursor_row) = inner.rows().nth(cursor_position)
     {
         Line::from("▶").render(cursor_row, buf)
     }
 }
 
+/// 敵グループの一覧を、左側のコマンドの枠（幅 `command_width`）の右隣に描く
 fn render_enemy_list(
     enemy_groups: &[&EnemyGroup],
     cursor_position: Option<usize>,
+    command_width: u16,
     area: Rect,
     buf: &mut Buffer,
 ) {
-    // 敵一覧はコマンド描画しない場合も、同じ位置に出すためコマンド幅を計算する
-    let [_, enemy_list_area] = Layout::horizontal([
-        Constraint::Length(compute_commands_width() + 2),
-        Constraint::Fill(1),
-    ])
-    .areas(area);
+    let [_, enemy_list_area] =
+        Layout::horizontal([Constraint::Length(command_width + 2), Constraint::Fill(1)])
+            .areas(area);
 
     let enemy_list_area = Rect {
         // 元の確保した高さより大きくならないようにする
@@ -318,16 +425,13 @@ fn render_message(lines: &[String], show_next: bool, area: Rect, buf: &mut Buffe
     }
 }
 
-fn compute_commands_width() -> u16 {
-    let commands = create_commands();
-    let content_width = commands.iter().map(Line::width).max().unwrap_or(0);
-    u16::try_from(content_width + 2).unwrap_or(u16::MAX)
+/// カーソルの ▶ を置く余白をつけたコマンドの行
+fn command_lines(names: impl Iterator<Item = &'static str>) -> Vec<Line<'static>> {
+    names.map(|name| Line::from(format!("  {name}"))).collect()
 }
 
-fn create_commands() -> Vec<Line<'static>> {
-    Command::ALL
-        .iter()
-        .map(|c| format!("  {display_name}", display_name = c.display_name()))
-        .map(Line::from)
-        .collect()
+/// 行の表示幅の最大
+fn lines_width(lines: &[Line]) -> u16 {
+    let width = lines.iter().map(Line::width).max().unwrap_or(0);
+    u16::try_from(width).unwrap_or(u16::MAX)
 }
