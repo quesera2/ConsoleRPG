@@ -12,7 +12,7 @@ mod world;
 use battle::{ActionDetail, BattleResult, Effect, GameAction, GameUnit, Target, resolve_turn};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
-use enemies::{EnemyGroup, EnemyGroupExt, create_enemy_groups};
+use enemies::{EnemyGroup, EnemyId, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
 use party::{PartyData, PartyMemberId};
 use rand::{
@@ -38,7 +38,7 @@ pub struct App {
     world: World,
     battle_phase: BattlePhase,
     party_display_state: PartyDisplayState,
-    enemy_display_states: HashMap<GameUnit, EnemyDisplayState>,
+    enemy_display_states: HashMap<EnemyId, EnemyDisplayState>,
     // 終了フラグ
     should_quit: bool,
     rng: StdRng,
@@ -46,11 +46,6 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        let enemy_groups = create_enemy_groups();
-        let enemy_display_states = enemy_groups
-            .enemies_with_unit()
-            .map(|(u, e)| (u, EnemyDisplayState::new(e.vitals.hp.current)))
-            .collect();
         let party_data = vec![
             PartyData::new(
                 PartyMemberId(1),
@@ -85,9 +80,14 @@ impl Default for App {
                 },
             ),
         ];
+        let world = World::new(party_data, create_enemy_groups());
+        let enemy_display_states = world
+            .enemies()
+            .map(|e| (e.id, EnemyDisplayState::new(e.vitals.hp.current)))
+            .collect();
 
         Self {
-            world: World::new(party_data, enemy_groups),
+            world,
             party_display_state: PartyDisplayState::new(),
             enemy_display_states,
             battle_phase: BattlePhase::PartyCommandSelect {
@@ -116,8 +116,8 @@ impl App {
             self.apply_effect(effect, now);
         }
 
-        for (unit, enemy) in self.world.enemy_groups.enemies_with_unit() {
-            let display_state = self.enemy_display_states.state_mut(unit);
+        for enemy in self.world.enemies() {
+            let display_state = self.enemy_display_states.state_mut(enemy.id);
 
             display_state.update_displayed_hp(enemy.vitals.hp.current, now);
         }
@@ -183,8 +183,8 @@ impl App {
                 GameUnit::Party { .. } => {
                     self.party_display_state.record_hp_change(reason, now);
                 }
-                GameUnit::Enemy { .. } => {
-                    let display_state = self.enemy_display_states.state_mut(target);
+                GameUnit::Enemy { enemy_id } => {
+                    let display_state = self.enemy_display_states.state_mut(enemy_id);
                     display_state.record_hp_change(reason, now);
                 }
             }
@@ -396,7 +396,7 @@ impl App {
                     return;
                 };
                 selected_commands.push(GameAction {
-                    actor: GameUnit::Party { member_id },
+                    actor: member_id.into(),
                     action_detail: ActionDetail::Attack(Target::EnemyGroup(group.id)),
                 });
 
@@ -600,7 +600,7 @@ impl MemberCommand {
 
 #[cfg(test)]
 mod tests {
-    use super::enemies::EnemyGroupId;
+    use super::enemies::{EnemyGroupId, EnemyId};
     use super::*;
 
     #[test]
@@ -731,6 +731,10 @@ mod tests {
         // 初期の敵は1グループだけなので、カーソルを動かせるよう2グループ目を足す
         let mut second_group = app.world.enemy_groups[0].clone();
         second_group.id = EnemyGroupId(1);
+        // 敵の ID はグループをまたいで重複しないので、複製した敵には別の ID を振る
+        for (n, enemy) in (10..).zip(&mut second_group.enemies) {
+            enemy.id = EnemyId(n);
+        }
         app.world.enemy_groups.push(second_group);
 
         app.handle_input(Some(Input::Game(GameInput::Down)));
@@ -773,10 +777,7 @@ mod tests {
             MemberCommandInputPhase::CommandSelect { cursor_position: 0 }
         ));
         assert_eq!(selected_commands.len(), 1);
-        assert_eq!(
-            selected_commands[0].actor,
-            GameUnit::Party { member_id: first }
-        );
+        assert_eq!(selected_commands[0].actor, GameUnit::from(first));
         assert!(matches!(
             selected_commands[0].action_detail,
             ActionDetail::Attack(Target::EnemyGroup(id)) if id == group_id
@@ -926,9 +927,7 @@ mod tests {
     /// パーティーの index 番目のメンバーが、先頭の敵グループを攻撃する行動
     fn attack_action(app: &App, index: usize) -> GameAction {
         GameAction {
-            actor: GameUnit::Party {
-                member_id: member_id(app, index),
-            },
+            actor: member_id(app, index).into(),
             action_detail: ActionDetail::Attack(Target::EnemyGroup(app.world.enemy_groups[0].id)),
         }
     }
@@ -1082,10 +1081,7 @@ mod tests {
                 BattleEvent::Message {
                     text: "スライムＡに5のダメージを与えた！".to_string(),
                     effect: Some(Effect::Damage {
-                        unit: GameUnit::Enemy {
-                            group_id: EnemyGroupId(0),
-                            index: 0,
-                        },
+                        unit: EnemyId(0).into(),
                         amount: 5,
                     }),
                 },

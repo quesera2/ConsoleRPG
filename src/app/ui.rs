@@ -1,6 +1,6 @@
-use super::battle::{BattleResult, GameUnit};
+use super::battle::BattleResult;
 use super::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
-use super::enemies::{Enemy, EnemyGroup, EnemyGroupExt};
+use super::enemies::{EnemyGroup, EnemyId};
 use super::world::World;
 use super::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
 use ratatui::buffer::Buffer;
@@ -59,7 +59,7 @@ impl Widget for &App {
         }
         render_status(&self.world, status_area, buf);
         render_enemies(
-            &self.world.enemy_groups,
+            &self.world,
             &self.enemy_display_states,
             now,
             enemy_area,
@@ -83,7 +83,7 @@ impl Widget for &App {
             } => {
                 let name = self
                     .current_input_member()
-                    .map(|member_id| self.world.name(GameUnit::Party { member_id }))
+                    .map(|member_id| self.world.name(member_id.into()))
                     .unwrap_or_default();
                 match selected_phase {
                     MemberCommandInputPhase::CommandSelect { cursor_position } => {
@@ -197,9 +197,7 @@ fn render_status(world: &World, area: Rect, buf: &mut Buffer) {
         .zip(name_columns.iter())
         .zip(vitals_columns.iter())
     {
-        let name = world.name(GameUnit::Party {
-            member_id: member.id,
-        });
+        let name = world.name(member.id.into());
         Line::from(name).render(name_column, buf);
 
         let hp = Line::from(format!("HP: {hp}", hp = member.vitals.hp.current));
@@ -209,36 +207,25 @@ fn render_status(world: &World, area: Rect, buf: &mut Buffer) {
 }
 
 fn render_enemies(
-    enemy_groups: &[EnemyGroup],
-    enemy_display_states: &HashMap<GameUnit, EnemyDisplayState>,
+    world: &World,
+    enemy_display_states: &HashMap<EnemyId, EnemyDisplayState>,
     now: Instant,
     area: Rect,
     buf: &mut Buffer,
 ) {
-    let enemies_and_unit: Vec<(GameUnit, &Enemy)> = enemy_groups.enemies_with_unit().collect();
-
     // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
-    let height = enemies_and_unit
-        .iter()
-        .map(|(_, e)| e.art().height())
-        .max()
-        .unwrap_or(0)
-        + 2;
+    let height = world.enemies().map(|e| e.art().height()).max().unwrap_or(0) + 2;
     let [row] = Layout::vertical([Constraint::Length(height)])
         .flex(Flex::Center)
         .areas(area);
     // 個体ごとに1スロット
-    let slots = Layout::horizontal(
-        enemies_and_unit
-            .iter()
-            .map(|(_, e)| Constraint::Length(e.art().width())),
-    )
-    .flex(Flex::Center)
-    .spacing(4)
-    .split(row);
+    let slots = Layout::horizontal(world.enemies().map(|e| Constraint::Length(e.art().width())))
+        .flex(Flex::Center)
+        .spacing(4)
+        .split(row);
 
-    for (&slot, (unit, enemy)) in slots.iter().zip(enemies_and_unit) {
-        let enemy_display_state = enemy_display_states.state(unit);
+    for (&slot, enemy) in slots.iter().zip(world.enemies()) {
+        let enemy_display_state = enemy_display_states.state(enemy.id);
 
         if !enemy_display_state.is_visible() {
             continue;

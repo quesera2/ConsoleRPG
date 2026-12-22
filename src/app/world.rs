@@ -1,5 +1,5 @@
 use super::battle::{BattleResult, Effect, GameUnit};
-use super::enemies::{Enemy, EnemyGroup, EnemyGroupId};
+use super::enemies::{Enemy, EnemyGroup, EnemyId};
 use super::party::{PartyData, PartyMember, PartyMemberId};
 use super::status::{Pool, Status, Vitals};
 
@@ -40,21 +40,21 @@ impl World {
     pub(super) fn name(&self, unit: GameUnit) -> String {
         match unit {
             GameUnit::Party { member_id } => self.party_data(member_id).name.clone(),
-            GameUnit::Enemy { group_id, index } => self.enemy(group_id, index).display_name(),
+            GameUnit::Enemy { enemy_id } => self.enemy(enemy_id).display_name(),
         }
     }
 
     pub(super) fn is_dead(&self, unit: GameUnit) -> bool {
         match unit {
             GameUnit::Party { member_id } => self.party_member(member_id).is_dead,
-            GameUnit::Enemy { group_id, index } => self.enemy(group_id, index).is_dead,
+            GameUnit::Enemy { enemy_id } => self.enemy(enemy_id).is_dead,
         }
     }
 
     pub(super) fn vitals(&self, unit: GameUnit) -> Vitals {
         match unit {
             GameUnit::Party { member_id } => self.party_member(member_id).vitals,
-            GameUnit::Enemy { group_id, index } => self.enemy(group_id, index).vitals,
+            GameUnit::Enemy { enemy_id } => self.enemy(enemy_id).vitals,
         }
     }
 
@@ -65,7 +65,7 @@ impl World {
     pub(super) fn status(&self, unit: GameUnit) -> Status {
         match unit {
             GameUnit::Party { member_id } => self.party_member(member_id).status,
-            GameUnit::Enemy { group_id, index } => self.enemy(group_id, index).status,
+            GameUnit::Enemy { enemy_id } => self.enemy(enemy_id).status,
         }
     }
 
@@ -83,8 +83,8 @@ impl World {
                         member.is_dead = true;
                     }
                 }
-                GameUnit::Enemy { group_id, index } => {
-                    if let Some(enemy) = self.get_enemy_mut(group_id, index) {
+                GameUnit::Enemy { enemy_id } => {
+                    if let Some(enemy) = self.get_enemy_mut(enemy_id) {
                         enemy.is_dead = true;
                     }
                 }
@@ -96,12 +96,7 @@ impl World {
     pub(super) fn check_battle_result(&self) -> Option<BattleResult> {
         if self.party_members.iter().all(|m| m.is_dead) {
             Some(BattleResult::Lose)
-        } else if self
-            .enemy_groups
-            .iter()
-            .flat_map(|g| &g.enemies)
-            .any(|e| !e.is_dead)
-        {
+        } else if self.enemies().any(|e| !e.is_dead) {
             None
         } else {
             Some(BattleResult::Win)
@@ -113,9 +108,7 @@ impl World {
             GameUnit::Party { member_id } => {
                 self.get_party_member_mut(member_id).map(|m| &mut m.vitals)
             }
-            GameUnit::Enemy { group_id, index } => {
-                self.get_enemy_mut(group_id, index).map(|e| &mut e.vitals)
-            }
+            GameUnit::Enemy { enemy_id } => self.get_enemy_mut(enemy_id).map(|e| &mut e.vitals),
         }
     }
 
@@ -139,41 +132,45 @@ impl World {
 
     /// # Panics
     /// 指定した敵が存在しない場合
-    fn enemy(&self, group_id: EnemyGroupId, index: usize) -> &Enemy {
-        self.enemy_groups
-            .iter()
-            .find(|g| g.id == group_id)
-            .and_then(|g| g.enemies.get(index))
+    fn enemy(&self, enemy_id: EnemyId) -> &Enemy {
+        self.enemies()
+            .find(|e| e.id == enemy_id)
             .expect("生成されたモンスターを指定するため、必ず存在する")
+    }
+
+    /// 全グループの全個体
+    pub(super) fn enemies(&self) -> impl Iterator<Item = &Enemy> {
+        self.enemy_groups.iter().flat_map(|g| &g.enemies)
     }
 
     fn get_party_member_mut(&mut self, member_id: PartyMemberId) -> Option<&mut PartyMember> {
         self.party_members.iter_mut().find(|m| m.id == member_id)
     }
 
-    fn get_enemy_mut(&mut self, group_id: EnemyGroupId, index: usize) -> Option<&mut Enemy> {
+    fn get_enemy_mut(&mut self, enemy_id: EnemyId) -> Option<&mut Enemy> {
         self.enemy_groups
             .iter_mut()
-            .find(|g| g.id == group_id)
-            .and_then(|g| g.enemies.get_mut(index))
+            .flat_map(|g| &mut g.enemies)
+            .find(|e| e.id == enemy_id)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::enemies::EnemyType;
+    use crate::app::enemies::{EnemyGroupId, EnemyType};
 
     const MEMBER_ID: PartyMemberId = PartyMemberId(1);
+    // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する
     const MEMBER: GameUnit = GameUnit::Party {
         member_id: MEMBER_ID,
     };
 
-    fn group_id(id: u8) -> EnemyGroupId {
-        EnemyGroupId(id)
+    fn enemy(id: u8) -> GameUnit {
+        EnemyId(id).into()
     }
 
-    /// パーティー1人（HP30）、グループ0にスライム2体、グループ1にスライム1体
+    /// パーティー1人（HP30）、グループ0にスライム2体（ID 0, 1）、グループ1にスライム1体（ID 2）
     fn world() -> World {
         let party_data = PartyData::new(
             MEMBER_ID,
@@ -193,14 +190,14 @@ mod tests {
         );
         let enemy_groups = vec![
             EnemyGroup {
-                id: group_id(0),
+                id: EnemyGroupId(0),
                 enemies: (0..2)
-                    .map(|n| Enemy::new(EnemyType::Slime, Some(n)))
+                    .map(|n| Enemy::new(EnemyId(n), EnemyType::Slime, Some(n)))
                     .collect(),
             },
             EnemyGroup {
-                id: group_id(1),
-                enemies: vec![Enemy::new(EnemyType::Slime, Some(2))],
+                id: EnemyGroupId(1),
+                enemies: vec![Enemy::new(EnemyId(2), EnemyType::Slime, Some(2))],
             },
         ];
         World::new(vec![party_data], enemy_groups)
@@ -276,10 +273,7 @@ mod tests {
     fn damage_to_enemy_reduces_only_target_hp() {
         let mut world = world();
         let effect = Effect::Damage {
-            unit: GameUnit::Enemy {
-                group_id: group_id(0),
-                index: 1,
-            },
+            unit: enemy(1),
             amount: 5,
         };
 
@@ -293,10 +287,7 @@ mod tests {
     fn damage_to_enemy_in_second_group() {
         let mut world = world();
         let effect = Effect::Damage {
-            unit: GameUnit::Enemy {
-                group_id: group_id(1),
-                index: 0,
-            },
+            unit: enemy(2),
             amount: 5,
         };
 
@@ -306,30 +297,10 @@ mod tests {
     }
 
     #[test]
-    fn damage_to_out_of_range_enemy_is_ignored() {
+    fn damage_to_unknown_enemy_is_ignored() {
         let mut world = world();
         let effect = Effect::Damage {
-            unit: GameUnit::Enemy {
-                group_id: group_id(0),
-                index: 99,
-            },
-            amount: 5,
-        };
-
-        world.apply(effect);
-
-        assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![15]]);
-        assert_eq!(world.hp(MEMBER).current, 30);
-    }
-
-    #[test]
-    fn damage_to_unknown_group_is_ignored() {
-        let mut world = world();
-        let effect = Effect::Damage {
-            unit: GameUnit::Enemy {
-                group_id: group_id(99),
-                index: 0,
-            },
+            unit: enemy(99),
             amount: 5,
         };
 
@@ -343,9 +314,7 @@ mod tests {
     fn damage_to_unknown_party_member_is_ignored() {
         let mut world = world();
         let effect = Effect::Damage {
-            unit: GameUnit::Party {
-                member_id: PartyMemberId(99),
-            },
+            unit: PartyMemberId(99).into(),
             amount: 5,
         };
 
@@ -368,12 +337,7 @@ mod tests {
     #[test]
     fn defeat_marks_only_target_enemy_dead() {
         let mut world = world();
-        let effect = Effect::Defeat {
-            unit: GameUnit::Enemy {
-                group_id: group_id(1),
-                index: 0,
-            },
-        };
+        let effect = Effect::Defeat { unit: enemy(2) };
 
         world.apply(effect);
 
@@ -382,30 +346,9 @@ mod tests {
     }
 
     #[test]
-    fn defeat_out_of_range_enemy_is_ignored() {
+    fn defeat_unknown_enemy_is_ignored() {
         let mut world = world();
-        let effect = Effect::Defeat {
-            unit: GameUnit::Enemy {
-                group_id: group_id(0),
-                index: 99,
-            },
-        };
-
-        world.apply(effect);
-
-        assert_eq!(enemy_deaths(&world), vec![vec![false, false], vec![false]]);
-        assert!(!world.is_dead(MEMBER));
-    }
-
-    #[test]
-    fn defeat_unknown_group_is_ignored() {
-        let mut world = world();
-        let effect = Effect::Defeat {
-            unit: GameUnit::Enemy {
-                group_id: group_id(99),
-                index: 0,
-            },
-        };
+        let effect = Effect::Defeat { unit: enemy(99) };
 
         world.apply(effect);
 

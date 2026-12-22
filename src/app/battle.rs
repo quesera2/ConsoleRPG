@@ -1,5 +1,5 @@
 use super::BattleEvent;
-use super::enemies::{EnemyGroup, EnemyGroupExt, EnemyGroupId};
+use super::enemies::{EnemyGroup, EnemyGroupId, EnemyId};
 use super::party::{PartyMember, PartyMemberId};
 use super::rule::{AttackResult, attack, choose_target};
 use super::world::World;
@@ -27,16 +27,22 @@ pub(super) struct GameAction {
 }
 
 /// 行動の主体・対象を示す（World から情報を引くための住所）
-#[derive(Copy, Clone, Hash, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(super) enum GameUnit {
-    Party {
-        member_id: PartyMemberId,
-    },
-    /// 敵のグループIDとグループ内部のインデックス
-    Enemy {
-        group_id: EnemyGroupId,
-        index: usize,
-    },
+    Party { member_id: PartyMemberId },
+    Enemy { enemy_id: EnemyId },
+}
+
+impl From<PartyMemberId> for GameUnit {
+    fn from(value: PartyMemberId) -> Self {
+        Self::Party { member_id: value }
+    }
+}
+
+impl From<EnemyId> for GameUnit {
+    fn from(value: EnemyId) -> Self {
+        Self::Enemy { enemy_id: value }
+    }
 }
 
 /// 戦闘メッセージに付与する効果
@@ -107,10 +113,9 @@ pub(super) fn resolve_turn(
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
-        .enemy_groups
-        .enemies_with_unit()
-        .map(|(u, _)| GameAction {
-            actor: u,
+        .enemies()
+        .map(|e| GameAction {
+            actor: e.id.into(),
             action_detail: ActionDetail::Attack(Target::Party),
         })
         .collect();
@@ -207,13 +212,10 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
 #[must_use]
 fn find_defender_unit(target: Target, resolver: &mut TurnResolver) -> GameUnit {
     match target {
-        Target::Party => GameUnit::Party {
-            member_id: choose_living_member(resolver.world.living_members(), resolver.rng),
-        },
-        Target::EnemyGroup(enemy_group_id) => GameUnit::Enemy {
-            group_id: enemy_group_id,
-            index: choose_minimum_hp_enemy(&resolver.world.enemy_groups, enemy_group_id),
-        },
+        Target::Party => choose_living_member(resolver.world.living_members(), resolver.rng).into(),
+        Target::EnemyGroup(enemy_group_id) => {
+            choose_minimum_hp_enemy(&resolver.world.enemy_groups, enemy_group_id).into()
+        }
     }
 }
 
@@ -228,17 +230,16 @@ fn choose_living_member<'a>(
 }
 
 #[must_use]
-fn choose_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroupId) -> usize {
+fn choose_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroupId) -> EnemyId {
     enemy_groups
         .iter()
         .find(|g| g.id == enemy_group_id)
         .and_then(|g| {
             g.enemies
                 .iter()
-                .enumerate()
-                .filter(|(_, e)| !e.is_dead)
-                .min_by_key(|(_, e)| e.vitals.hp.current)
-                .map(|(idx, _)| idx)
+                .filter(|e| !e.is_dead)
+                .min_by_key(|e| e.vitals.hp.current)
+                .map(|e| e.id)
         })
         .expect("全滅しているグループには攻撃しない")
 }

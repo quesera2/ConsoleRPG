@@ -1,4 +1,3 @@
-use super::battle::GameUnit;
 use super::status::{Pool, Status, Vitals};
 use ratatui::text::Line;
 
@@ -17,7 +16,7 @@ pub(super) fn create_enemy_groups() -> Vec<EnemyGroup> {
     vec![EnemyGroup {
         id: EnemyGroupId(0),
         enemies: (0..3)
-            .map(|n| Enemy::new(EnemyType::Slime, Some(n)))
+            .map(|n| Enemy::new(EnemyId(n), EnemyType::Slime, Some(n)))
             .collect(),
     }]
 }
@@ -82,6 +81,8 @@ impl EnemyType {
 // 個体ごとのデータ
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct Enemy {
+    /// 戦闘中の敵ごとに固有の ID（グループをまたいで重複しない、並び順とは無関係）
+    pub(super) id: EnemyId,
     pub(super) enemy_type: EnemyType,
     // 同じ種族が複数いるときの識別番号（0ならＡ）。1体だけならNone
     pub(super) suffix: Option<u8>,
@@ -89,6 +90,9 @@ pub(super) struct Enemy {
     pub(super) status: Status,
     pub(super) is_dead: bool,
 }
+
+#[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
+pub(super) struct EnemyId(pub(super) u8);
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
 pub(super) struct EnemyGroupId(pub(super) u8);
@@ -118,29 +122,11 @@ impl EnemyGroup {
     }
 }
 
-// 全グループの全個体を、GameUnitとEnemyの組にして返す
-pub(super) trait EnemyGroupExt {
-    fn enemies_with_unit(&self) -> impl Iterator<Item = (GameUnit, &Enemy)>;
-}
-
-impl EnemyGroupExt for [EnemyGroup] {
-    fn enemies_with_unit(&self) -> impl Iterator<Item = (GameUnit, &Enemy)> {
-        self.iter().flat_map(|g| {
-            g.enemies.iter().enumerate().map(|(idx, e)| {
-                let unit = GameUnit::Enemy {
-                    group_id: g.id,
-                    index: idx,
-                };
-                (unit, e)
-            })
-        })
-    }
-}
-
 impl Enemy {
-    pub(super) fn new(enemy_type: EnemyType, suffix: Option<u8>) -> Self {
+    pub(super) fn new(id: EnemyId, enemy_type: EnemyType, suffix: Option<u8>) -> Self {
         let data = enemy_type.data();
         Self {
+            id,
             enemy_type,
             suffix,
             vitals: Vitals {

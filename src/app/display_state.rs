@@ -1,4 +1,4 @@
-use super::battle::GameUnit;
+use super::enemies::EnemyId;
 use super::status::HpChangedReason;
 use ratatui::layout::Offset;
 use std::collections::HashMap;
@@ -150,25 +150,25 @@ pub(super) trait EnemyDisplayStatesExt {
     ///
     /// # Panics
     ///
-    /// `unit` に対応する表示状態が存在しない場合
-    fn state(&self, unit: GameUnit) -> &EnemyDisplayState;
+    /// `id` に対応する表示状態が存在しない場合
+    fn state(&self, id: EnemyId) -> &EnemyDisplayState;
 
     /// 敵に対応する可変の表示状態を返す
     ///
     /// # Panics
     ///
-    /// `unit` に対応する表示状態が存在しない場合
-    fn state_mut(&mut self, unit: GameUnit) -> &mut EnemyDisplayState;
+    /// `id` に対応する表示状態が存在しない場合
+    fn state_mut(&mut self, id: EnemyId) -> &mut EnemyDisplayState;
 }
 
-impl EnemyDisplayStatesExt for HashMap<GameUnit, EnemyDisplayState> {
-    fn state(&self, unit: GameUnit) -> &EnemyDisplayState {
-        self.get(&unit)
+impl EnemyDisplayStatesExt for HashMap<EnemyId, EnemyDisplayState> {
+    fn state(&self, id: EnemyId) -> &EnemyDisplayState {
+        self.get(&id)
             .expect("敵と同時に表示用状態を作成しているため必ず存在する")
     }
 
-    fn state_mut(&mut self, unit: GameUnit) -> &mut EnemyDisplayState {
-        self.get_mut(&unit)
+    fn state_mut(&mut self, id: EnemyId) -> &mut EnemyDisplayState {
+        self.get_mut(&id)
             .expect("敵と同時に表示用状態を作成しているため必ず存在する")
     }
 }
