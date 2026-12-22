@@ -1,10 +1,10 @@
-use super::enemies::EnemyId;
-use super::party::PartyMemberId;
 use super::status::Status;
 use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
 use std::cmp::Ordering;
 use std::iter::successors;
+
 // ルールメモ：
+// 行動順：AGI の修正値 ＋ 1d20 で判定、同着の場合は AGI の修正値が高い方を、それでも同着の場合は味方を優先
 // 命中：2d6 ＋ DEX の修正値 ≧ 4 ＋ AGI の修正値（1ゾロは外れ、6ゾロはクリティカル）
 // ダメージ ＝ ダメージの出目 ＋ STR の修正値、VIT の修正値 /2 で軽減（最低0）、ダメージは最低 1 発生
 
@@ -18,25 +18,11 @@ const D6: Dice = Dice(6);
 
 const D20: Dice = Dice(20);
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum InitiativeEntry {
-    Party(PartyMemberId, Status),
-    Enemy(EnemyId, Status),
-}
-
-impl InitiativeEntry {
-    fn status(self) -> Status {
-        match self {
-            InitiativeEntry::Party(_, status) | InitiativeEntry::Enemy(_, status) => status,
-        }
-    }
-
-    fn is_party_member(self) -> bool {
-        match self {
-            InitiativeEntry::Party(_, _) => true,
-            InitiativeEntry::Enemy(_, _) => false,
-        }
-    }
+/// 陣営（敵または味方）
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Side {
+    Party,
+    Enemy,
 }
 
 /// イニシアチブ判定の結果
@@ -46,16 +32,16 @@ struct InitiativeRoll {
     total: i32,
     /// 判定値（AGI の修正値）
     bonus: InitiativeBonus,
-    is_party_member: bool,
+    side: Side,
 }
 
 impl InitiativeRoll {
-    fn new(entry: InitiativeEntry, roll: i32) -> Self {
-        let bonus = entry.status().initiative_bonus();
+    fn new(status: Status, side: Side, roll: i32) -> Self {
+        let bonus = status.initiative_bonus();
         Self {
             total: roll + bonus.0,
             bonus,
-            is_party_member: entry.is_party_member(),
+            side,
         }
     }
 }
@@ -69,7 +55,7 @@ impl Ord for InitiativeRoll {
             .cmp(&other.total)
             .reverse()
             .then(self.bonus.cmp(&other.bonus).reverse())
-            .then(self.is_party_member.cmp(&other.is_party_member).reverse())
+            .then(self.side.cmp(&other.side))
     }
 }
 
@@ -80,21 +66,18 @@ impl PartialOrd for InitiativeRoll {
 }
 
 /// イニシアチブ判定を行う
-pub(super) fn initiative<T: Rng>(
-    entries: Vec<InitiativeEntry>,
+pub(super) fn initiative<T: Rng, Item>(
+    status_with_items: Vec<(Status, Side, Item)>,
     rng: &mut T,
-) -> Vec<InitiativeEntry> {
-    let mut entries_with_roll: Vec<(InitiativeEntry, InitiativeRoll)> = entries
+) -> Vec<Item> {
+    let mut item_with_roll: Vec<(Item, InitiativeRoll)> = status_with_items
         .into_iter()
-        .map(|e| (e, InitiativeRoll::new(e, D20.roll(rng))))
+        .map(|(status, side, item)| (item, InitiativeRoll::new(status, side, D20.roll(rng))))
         .collect();
 
-    entries_with_roll.sort_by_key(|(_, roll)| *roll);
+    item_with_roll.sort_by_key(|(_, roll)| *roll);
 
-    entries_with_roll
-        .into_iter()
-        .map(|(entry, _)| entry)
-        .collect()
+    item_with_roll.into_iter().map(|(item, _)| item).collect()
 }
 
 /// `member_count` の人数の味方に対して誰を狙うのかを index で返す
@@ -154,23 +137,23 @@ struct DamageReduction(i32);
 /// 能力値から判定に使う値を算出する
 impl Status {
     fn initiative_bonus(&self) -> InitiativeBonus {
-        InitiativeBonus(Status::modifier(self.agility))
+        InitiativeBonus(Self::modifier(self.agility))
     }
 
     fn hit_bonus(&self) -> HitBonus {
-        HitBonus(Status::modifier(self.dexterity))
+        HitBonus(Self::modifier(self.dexterity))
     }
 
     fn dodge(&self) -> Dodge {
-        Dodge(4 + Status::modifier(self.agility))
+        Dodge(4 + Self::modifier(self.agility))
     }
 
     fn attack_bonus(&self) -> AttackBonus {
-        AttackBonus(Status::modifier(self.strength))
+        AttackBonus(Self::modifier(self.strength))
     }
 
     fn damage_reduction(&self) -> DamageReduction {
-        DamageReduction(Status::modifier(self.vitality).div_euclid(2).max(0))
+        DamageReduction(Self::modifier(self.vitality).div_euclid(2).max(0))
     }
 
     /// 修正値を算出
@@ -224,15 +207,13 @@ impl Dice {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::enemies::EnemyId;
-    use crate::app::party::PartyMemberId;
     use crate::app::rule;
     use crate::app::status::Status;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, D20, D6, DamageReduction, Dodge, HitBonus,
-        InitiativeEntry, InitiativeRoll, attack, attack_roll, damage, initiative,
+        AttackBonus, AttackResult, AttackRollResult, D6, D20, DamageReduction, Dodge, HitBonus,
+        InitiativeRoll, Side, attack, attack_roll, damage, initiative,
     };
     use std::cmp::Ordering;
 
@@ -447,21 +428,16 @@ mod tests {
 
     // --- イニシアチブ ---
 
-    /// AGI だけを指定した味方（AGI 10 で判定値 0、2 上がるごとに +1）
-    fn party_member(id: u8, agility: i32) -> InitiativeEntry {
-        InitiativeEntry::Party(PartyMemberId(id), status(10, 10, agility, 10))
-    }
-
-    /// AGI だけを指定した敵
-    fn enemy(id: u8, agility: i32) -> InitiativeEntry {
-        InitiativeEntry::Enemy(EnemyId(id), status(10, 10, agility, 10))
+    /// AGI だけを指定したステータス（AGI 10 で判定値 0、2 上がるごとに +1）
+    fn agility(agility: i32) -> Status {
+        status(10, 10, agility, 10)
     }
 
     #[test]
     fn higher_total_acts_first() {
         // 味方：出目 10 ＋ 判定値 0 ＝ 10、敵：出目 15 ＋ 判定値 -3 ＝ 12
-        let party = InitiativeRoll::new(party_member(1, 11), 10);
-        let enemy = InitiativeRoll::new(enemy(0, 4), 15);
+        let party = InitiativeRoll::new(agility(11), Side::Party, 10);
+        let enemy = InitiativeRoll::new(agility(4), Side::Enemy, 15);
         assert_eq!(enemy.cmp(&party), Ordering::Less);
         assert_eq!(party.cmp(&enemy), Ordering::Greater);
     }
@@ -469,24 +445,24 @@ mod tests {
     #[test]
     fn higher_bonus_acts_first_when_totals_are_equal() {
         // どちらも達成値 10（出目 7 ＋ 判定値 3、出目 10 ＋ 判定値 0）。陣営の影響を除くため両方敵にする
-        let quick = InitiativeRoll::new(enemy(0, 16), 7);
-        let slow = InitiativeRoll::new(enemy(1, 10), 10);
+        let quick = InitiativeRoll::new(agility(16), Side::Enemy, 7);
+        let slow = InitiativeRoll::new(agility(10), Side::Enemy, 10);
         assert_eq!(quick.cmp(&slow), Ordering::Less);
         assert_eq!(slow.cmp(&quick), Ordering::Greater);
     }
 
     #[test]
-    fn party_member_acts_first_when_total_and_bonus_are_equal() {
-        let party = InitiativeRoll::new(party_member(1, 10), 10);
-        let enemy = InitiativeRoll::new(enemy(0, 10), 10);
+    fn party_acts_first_when_total_and_bonus_are_equal() {
+        let party = InitiativeRoll::new(agility(10), Side::Party, 10);
+        let enemy = InitiativeRoll::new(agility(10), Side::Enemy, 10);
         assert_eq!(party.cmp(&enemy), Ordering::Less);
         assert_eq!(enemy.cmp(&party), Ordering::Greater);
     }
 
     #[test]
     fn rolls_are_equal_when_total_bonus_and_side_are_equal() {
-        let first = InitiativeRoll::new(enemy(0, 10), 10);
-        let second = InitiativeRoll::new(enemy(1, 10), 10);
+        let first = InitiativeRoll::new(agility(10), Side::Enemy, 10);
+        let second = InitiativeRoll::new(agility(10), Side::Enemy, 10);
         assert_eq!(first.cmp(&second), Ordering::Equal);
         assert!(first == second);
     }
@@ -495,60 +471,68 @@ mod tests {
     fn sorting_rolls_follows_all_rules() {
         let mut rolls = [
             (
-                InitiativeRoll::new(enemy(0, 10), 10),
-                "E0：達成値10・判定値0・敵",
+                InitiativeRoll::new(agility(10), Side::Enemy, 10),
+                "達成値10・判定値0・敵",
             ),
-            (InitiativeRoll::new(party_member(1, 10), 5), "P1：達成値5"),
+            (InitiativeRoll::new(agility(10), Side::Party, 5), "達成値5"),
             (
-                InitiativeRoll::new(party_member(2, 10), 10),
-                "P2：達成値10・判定値0・味方",
+                InitiativeRoll::new(agility(10), Side::Party, 10),
+                "達成値10・判定値0・味方",
             ),
             (
-                InitiativeRoll::new(enemy(1, 16), 7),
-                "E1：達成値10・判定値3",
+                InitiativeRoll::new(agility(16), Side::Enemy, 7),
+                "達成値10・判定値3",
             ),
-            (InitiativeRoll::new(enemy(2, 10), 20), "E2：達成値20"),
+            (
+                InitiativeRoll::new(agility(10), Side::Enemy, 20),
+                "達成値20",
+            ),
         ];
         rolls.sort_by_key(|(roll, _)| *roll);
         let order: Vec<&str> = rolls.iter().map(|(_, name)| *name).collect();
         assert_eq!(
             order,
             vec![
-                "E2：達成値20",
-                "E1：達成値10・判定値3",
-                "P2：達成値10・判定値0・味方",
-                "E0：達成値10・判定値0・敵",
-                "P1：達成値5",
+                "達成値20",
+                "達成値10・判定値3",
+                "達成値10・判定値0・味方",
+                "達成値10・判定値0・敵",
+                "達成値5",
             ]
         );
     }
 
     #[test]
-    fn initiative_keeps_every_entry_exactly_once() {
+    fn initiative_keeps_every_item_exactly_once() {
         let mut rng = StdRng::seed_from_u64(0);
         let entries = vec![
-            party_member(1, 11),
-            party_member(2, 16),
-            enemy(0, 4),
-            enemy(1, 4),
-            enemy(2, 4),
+            (agility(11), Side::Party, "P1"),
+            (agility(16), Side::Party, "P2"),
+            (agility(4), Side::Enemy, "E0"),
+            (agility(4), Side::Enemy, "E1"),
+            (agility(4), Side::Enemy, "E2"),
         ];
         for _ in 0..100 {
-            let order = initiative(entries.clone(), &mut rng);
-            // エントリーはすべて異なるので、件数が同じで全員が含まれていれば、ちょうど1回ずつ
-            assert_eq!(order.len(), entries.len());
-            assert!(entries.iter().all(|e| order.contains(e)));
+            let mut order = initiative(entries.clone(), &mut rng);
+            order.sort_unstable();
+            assert_eq!(order, vec!["E0", "E1", "E2", "P1", "P2"]);
         }
     }
 
     #[test]
     fn initiative_puts_much_faster_unit_first() {
         // AGI 50 は判定値 +20 で達成値 21〜40、AGI 1 は判定値 -5 で達成値 -4〜15 なので、必ず先に動く
+        // 荷物は組のまま運ばれ、行動順で返ってくる
         let mut rng = StdRng::seed_from_u64(0);
-        let fast = party_member(1, 50);
-        let slow = enemy(0, 1);
+        let entries = vec![
+            (agility(1), Side::Enemy, "遅い敵"),
+            (agility(50), Side::Party, "速い味方"),
+        ];
         for _ in 0..100 {
-            assert_eq!(initiative(vec![slow, fast], &mut rng), vec![fast, slow]);
+            assert_eq!(
+                initiative(entries.clone(), &mut rng),
+                vec!["速い味方", "遅い敵"]
+            );
         }
     }
 
@@ -556,12 +540,14 @@ mod tests {
     fn initiative_order_varies_with_rolls() {
         // 判定値の差が 3 なら、d20 の出目次第で順番が入れ替わることもある
         let mut rng = StdRng::seed_from_u64(0);
-        let quick = party_member(1, 10);
-        let slow = enemy(0, 4);
-        let first_actors: Vec<InitiativeEntry> = (0..100)
-            .map(|_| initiative(vec![slow, quick], &mut rng)[0])
+        let entries = vec![
+            (agility(4), Side::Enemy, "敵"),
+            (agility(10), Side::Party, "味方"),
+        ];
+        let first_actors: Vec<&str> = (0..100)
+            .map(|_| initiative(entries.clone(), &mut rng)[0])
             .collect();
-        assert!(first_actors.contains(&quick));
-        assert!(first_actors.contains(&slow));
+        assert!(first_actors.contains(&"味方"));
+        assert!(first_actors.contains(&"敵"));
     }
 }

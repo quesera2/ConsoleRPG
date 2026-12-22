@@ -1,7 +1,8 @@
 use super::BattleEvent;
 use super::enemies::{EnemyGroup, EnemyGroupId, EnemyId};
 use super::party::{PartyMember, PartyMemberId};
-use super::rule::{AttackResult, attack, choose_target};
+use super::rule::{AttackResult, Side, attack, choose_target, initiative};
+use super::status::Status;
 use super::world::World;
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
@@ -31,6 +32,15 @@ pub(super) struct GameAction {
 pub(super) enum GameUnit {
     Party { member_id: PartyMemberId },
     Enemy { enemy_id: EnemyId },
+}
+
+impl GameUnit {
+    fn side(self) -> Side {
+        match self {
+            GameUnit::Party { .. } => Side::Party,
+            GameUnit::Enemy { .. } => Side::Enemy,
+        }
+    }
 }
 
 impl From<PartyMemberId> for GameUnit {
@@ -102,6 +112,15 @@ impl<'a> TurnResolver<'a> {
     fn is_battle_finished(&self) -> bool {
         self.world.check_battle_result().is_some()
     }
+
+    fn order_by_initiative(&mut self, game_actions: Vec<GameAction>) -> Vec<GameAction> {
+        let status_with_actions: Vec<(Status, Side, GameAction)> = game_actions
+            .into_iter()
+            .map(|a| (self.world.status(a.actor), a.actor.side(), a))
+            .collect();
+
+        initiative(status_with_actions, self.rng)
+    }
 }
 
 pub(super) fn resolve_turn(
@@ -120,12 +139,14 @@ pub(super) fn resolve_turn(
         })
         .collect();
 
-    //TODO: 素早さ順に並び替える、今は単純につなぎ合わせただけ
-    let actions: Vec<GameAction> = party_game_actions
-        .iter()
-        .copied()
-        .chain(enemies_actions)
-        .collect();
+    // イニシアチブ判定で行動順を並び替え
+    let actions: Vec<GameAction> = resolver.order_by_initiative(
+        party_game_actions
+            .iter()
+            .copied()
+            .chain(enemies_actions)
+            .collect(),
+    );
 
     // それぞれの行動を適用する
     for action in actions {
