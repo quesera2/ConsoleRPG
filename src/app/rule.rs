@@ -31,10 +31,10 @@ pub(super) fn attack<T: Rng>(
     defender_status: Status,
     rng: &mut T,
 ) -> AttackResult {
-    let hit_bonus = HitBonus::from_status(attacker_status);
-    let dodge = Dodge::from_status(defender_status);
-    let attack_bonus = AttackBonus::from_status(attacker_status);
-    let damage_reduction = DamageReduction::from_status(defender_status);
+    let hit_bonus = attacker_status.hit_bonus();
+    let dodge = defender_status.dodge();
+    let attack_bonus = attacker_status.attack_bonus();
+    let damage_reduction = defender_status.damage_reduction();
 
     // 攻撃判定
     match attack_roll(roll_dice(rng, 2), hit_bonus, dodge) {
@@ -51,44 +51,39 @@ pub(super) fn attack<T: Rng>(
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct Dodge(i32);
 
-impl Dodge {
-    fn from_status(status: Status) -> Self {
-        Self(4 + ability_modifier(status.agility))
-    }
-}
-
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct HitBonus(i32);
-
-impl HitBonus {
-    fn from_status(status: Status) -> Self {
-        Self(ability_modifier(status.dexterity))
-    }
-}
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct AttackBonus(i32);
 
-impl AttackBonus {
-    fn from_status(status: Status) -> Self {
-        Self(ability_modifier(status.strength))
-    }
-}
-
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct DamageReduction(i32);
 
-impl DamageReduction {
-    fn from_status(status: Status) -> Self {
-        Self(ability_modifier(status.vitality).div_euclid(2).max(0))
+/// 能力値から判定に使う値を算出する
+impl Status {
+    fn hit_bonus(&self) -> HitBonus {
+        HitBonus(Status::modifier(self.dexterity))
     }
-}
 
-/// 修正値を算出
-///
-/// （能力値-10）を2で割り、マイナス方向に切り捨てる（例：9 → −1）
-fn ability_modifier(ability: i32) -> i32 {
-    (ability - 10).div_euclid(2)
+    fn dodge(&self) -> Dodge {
+        Dodge(4 + Status::modifier(self.agility))
+    }
+
+    fn attack_bonus(&self) -> AttackBonus {
+        AttackBonus(Status::modifier(self.strength))
+    }
+
+    fn damage_reduction(&self) -> DamageReduction {
+        DamageReduction(Status::modifier(self.vitality).div_euclid(2).max(0))
+    }
+
+    /// 修正値を算出
+    ///
+    /// （能力値-10）を2で割り、マイナス方向に切り捨てる（例：9 → −1）
+    fn modifier(ability: i32) -> i32 {
+        (ability - 10).div_euclid(2)
+    }
 }
 
 /// 攻撃判定の結果
@@ -128,8 +123,8 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, DamageReduction, Dodge, HitBonus,
-        ability_modifier, attack, attack_roll, damage, roll_dice,
+        AttackBonus, AttackResult, AttackRollResult, DamageReduction, Dodge, HitBonus, attack,
+        attack_roll, damage, roll_dice,
     };
 
     /// 判定に使う4つ以外は平均（10）にしたステータス
@@ -156,30 +151,30 @@ mod tests {
 
     #[test]
     fn modifier_of_average_ability_is_zero() {
-        assert_eq!(ability_modifier(10), 0);
-        assert_eq!(ability_modifier(11), 0);
+        assert_eq!(Status::modifier(10), 0);
+        assert_eq!(Status::modifier(11), 0);
     }
 
     #[test]
     fn modifier_increases_every_two_points_above_average() {
-        assert_eq!(ability_modifier(12), 1);
-        assert_eq!(ability_modifier(13), 1);
-        assert_eq!(ability_modifier(16), 3);
-        assert_eq!(ability_modifier(18), 4);
+        assert_eq!(Status::modifier(12), 1);
+        assert_eq!(Status::modifier(13), 1);
+        assert_eq!(Status::modifier(16), 3);
+        assert_eq!(Status::modifier(18), 4);
     }
 
     #[test]
     fn modifier_just_below_average_is_minus_one() {
         // (9 - 10) / 2 = -0.5。ゼロの方向に切り捨てると 0 になってしまう
-        assert_eq!(ability_modifier(9), -1);
+        assert_eq!(Status::modifier(9), -1);
     }
 
     #[test]
     fn modifier_below_average_rounds_toward_negative() {
-        assert_eq!(ability_modifier(8), -1);
-        assert_eq!(ability_modifier(7), -2);
-        assert_eq!(ability_modifier(4), -3);
-        assert_eq!(ability_modifier(1), -5);
+        assert_eq!(Status::modifier(8), -1);
+        assert_eq!(Status::modifier(7), -2);
+        assert_eq!(Status::modifier(4), -3);
+        assert_eq!(Status::modifier(1), -5);
     }
 
     #[test]
@@ -230,37 +225,37 @@ mod tests {
     #[test]
     fn hit_bonus_is_dexterity_modifier() {
         // DEX 14 → +2
-        assert_eq!(HitBonus::from_status(hero()), HitBonus(2));
+        assert_eq!(hero().hit_bonus(), HitBonus(2));
         // DEX 6 → -2
-        assert_eq!(HitBonus::from_status(slime()), HitBonus(-2));
+        assert_eq!(slime().hit_bonus(), HitBonus(-2));
     }
 
     #[test]
     fn dodge_adds_agility_modifier_to_four() {
         // 4 + 0（AGI 11）
-        assert_eq!(Dodge::from_status(hero()), Dodge(4));
+        assert_eq!(hero().dodge(), Dodge(4));
         // 4 - 3（AGI 4）
-        assert_eq!(Dodge::from_status(slime()), Dodge(1));
+        assert_eq!(slime().dodge(), Dodge(1));
     }
 
     #[test]
     fn attack_bonus_is_strength_modifier() {
-        assert_eq!(AttackBonus::from_status(hero()), AttackBonus(3));
-        assert_eq!(AttackBonus::from_status(slime()), AttackBonus(1));
+        assert_eq!(hero().attack_bonus(), AttackBonus(3));
+        assert_eq!(slime().attack_bonus(), AttackBonus(1));
     }
 
     #[test]
     fn damage_reduction_is_half_of_vitality_modifier() {
         // VIT 14 → +2 → 1
         assert_eq!(
-            DamageReduction::from_status(status(10, 10, 10, 14)),
+            status(10, 10, 10, 14).damage_reduction(),
             DamageReduction(1)
         );
         // VIT 12 → +1 → 0（半分にすると切り捨てで 0）
-        assert_eq!(DamageReduction::from_status(hero()), DamageReduction(0));
+        assert_eq!(hero().damage_reduction(), DamageReduction(0));
         // VIT 18 → +4 → 2
         assert_eq!(
-            DamageReduction::from_status(status(10, 10, 10, 18)),
+            status(10, 10, 10, 18).damage_reduction(),
             DamageReduction(2)
         );
     }
@@ -268,15 +263,9 @@ mod tests {
     #[test]
     fn damage_reduction_is_not_negative_for_low_vitality() {
         // VIT 9 → -1 → -1（マイナス方向に切り捨て）→ 最低 0
-        assert_eq!(
-            DamageReduction::from_status(status(10, 10, 10, 9)),
-            DamageReduction(0)
-        );
+        assert_eq!(status(10, 10, 10, 9).damage_reduction(), DamageReduction(0));
         // VIT 1 → -5 → -3 → 最低 0
-        assert_eq!(
-            DamageReduction::from_status(status(10, 10, 10, 1)),
-            DamageReduction(0)
-        );
+        assert_eq!(status(10, 10, 10, 1).damage_reduction(), DamageReduction(0));
     }
 
     #[test]
