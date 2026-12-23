@@ -57,17 +57,17 @@ impl From<EnemyId> for GameUnit {
 
 /// 戦闘メッセージに付与する効果
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum Effect {
+pub(super) enum MessageEffect {
     /// ダメージ
     Damage { unit: GameUnit, amount: u32 },
     /// 撃破
     Defeat { unit: GameUnit },
 }
 
-impl Effect {
+impl MessageEffect {
     pub(super) fn target(&self) -> GameUnit {
         match self {
-            Effect::Damage { unit, .. } | Effect::Defeat { unit } => *unit,
+            MessageEffect::Damage { unit, .. } | MessageEffect::Defeat { unit } => *unit,
         }
     }
 }
@@ -97,7 +97,7 @@ impl<'a> TurnResolver<'a> {
         !self.battle_event_queue.is_empty()
     }
 
-    fn push_message_event(&mut self, message: String, effect: Option<Effect>) {
+    fn push_message_event(&mut self, message: String, effect: Option<MessageEffect>) {
         if let Some(effect) = effect {
             self.world.state.apply(effect);
         }
@@ -201,7 +201,7 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
             if matches!(attack_result, AttackResult::CriticalHit { .. }) {
                 resolver.push_message_event("クリティカルヒット！".to_string(), None);
             }
-            let damage_effect = Effect::Damage {
+            let damage_effect = MessageEffect::Damage {
                 unit: defender_unit,
                 amount: damage,
             };
@@ -220,7 +220,7 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
 
     // 死亡判定
     if resolver.world.state.hp(defender_unit).current == 0 {
-        let defeat_effect = Effect::Defeat {
+        let defeat_effect = MessageEffect::Defeat {
             unit: defender_unit,
         };
         let message = match defender_unit {

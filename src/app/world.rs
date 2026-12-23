@@ -1,7 +1,9 @@
-use super::battle::{BattleResult, Effect, GameUnit};
+use super::battle::{BattleResult, GameUnit, MessageEffect};
 use super::enemies::{Enemy, EnemyGroup, EnemyId};
 use super::party::{PartyData, PartyMember, PartyMemberId};
+use super::skill::{Skill, SkillId};
 use super::status::{Pool, Status, Vitals};
+use std::collections::HashMap;
 
 /// 敵や味方のデータをまとめたもの
 ///
@@ -14,10 +16,18 @@ pub(super) struct World {
 }
 
 impl World {
-    pub(super) fn new(party_data: Vec<PartyData>, enemy_groups: Vec<EnemyGroup>) -> Self {
+    pub(super) fn new(
+        party_data: Vec<PartyData>,
+        skill_list: Vec<Skill>,
+        enemy_groups: Vec<EnemyGroup>,
+    ) -> Self {
         let party_members = party_data.iter().map(PartyMember::new).collect();
+        let skill_data = skill_list.into_iter().map(|s| (s.id, s)).collect();
         Self {
-            master: MasterData { party_data },
+            master: MasterData {
+                party_data,
+                skill_data,
+            },
             state: BattleState {
                 party_members,
                 enemy_groups,
@@ -39,6 +49,8 @@ impl World {
 pub(super) struct MasterData {
     /// パーティーメンバーのマスターデータ
     pub(super) party_data: Vec<PartyData>,
+    /// スキルのマスターデータ
+    skill_data: HashMap<SkillId, Skill>,
 }
 
 impl MasterData {
@@ -49,6 +61,12 @@ impl MasterData {
             .iter()
             .find(|d| d.id == member_id)
             .expect("生成したパーティーメンバーを指定するため、必ず存在する")
+    }
+
+    fn skill(&self, skill_id: SkillId) -> &Skill {
+        self.skill_data
+            .get(&skill_id)
+            .expect("マスターとして登録したスキルを指定するため、必ず存在する。")
     }
 }
 
@@ -99,14 +117,14 @@ impl BattleState {
     }
 
     /// 効果を適用する。存在しないユニットへの効果は無視する
-    pub(super) fn apply(&mut self, effect: Effect) {
+    pub(super) fn apply(&mut self, effect: MessageEffect) {
         match effect {
-            Effect::Damage { unit, amount } => {
+            MessageEffect::Damage { unit, amount } => {
                 if let Some(vitals) = self.vitals_mut(unit) {
                     vitals.hp = vitals.hp.decrease(amount);
                 }
             }
-            Effect::Defeat { unit } => match unit {
+            MessageEffect::Defeat { unit } => match unit {
                 GameUnit::Party { member_id } => {
                     if let Some(member) = self.get_party_member_mut(member_id) {
                         member.is_dead = true;
@@ -179,6 +197,7 @@ impl BattleState {
 mod tests {
     use super::*;
     use crate::app::enemies::{EnemyGroupId, EnemyType};
+    use crate::app::skill::create_skills;
 
     const MEMBER_ID: PartyMemberId = PartyMemberId(1);
     // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する
@@ -220,7 +239,7 @@ mod tests {
                 enemies: vec![Enemy::new(EnemyId(2), EnemyType::Slime, Some(2))],
             },
         ];
-        World::new(vec![party_data], enemy_groups)
+        World::new(vec![party_data], create_skills(), enemy_groups)
     }
 
     /// グループごとの HP 一覧
@@ -272,7 +291,7 @@ mod tests {
     #[test]
     fn damage_to_party_member_reduces_hp() {
         let mut world = world();
-        let effect = Effect::Damage {
+        let effect = MessageEffect::Damage {
             unit: MEMBER,
             amount: 7,
         };
@@ -286,7 +305,7 @@ mod tests {
     #[test]
     fn damage_does_not_change_party_data() {
         let mut world = world();
-        let effect = Effect::Damage {
+        let effect = MessageEffect::Damage {
             unit: MEMBER,
             amount: 7,
         };
@@ -299,7 +318,7 @@ mod tests {
     #[test]
     fn damage_to_enemy_reduces_only_target_hp() {
         let mut world = world();
-        let effect = Effect::Damage {
+        let effect = MessageEffect::Damage {
             unit: enemy(1),
             amount: 5,
         };
@@ -313,7 +332,7 @@ mod tests {
     #[test]
     fn damage_to_enemy_in_second_group() {
         let mut world = world();
-        let effect = Effect::Damage {
+        let effect = MessageEffect::Damage {
             unit: enemy(2),
             amount: 5,
         };
@@ -326,7 +345,7 @@ mod tests {
     #[test]
     fn damage_to_unknown_enemy_is_ignored() {
         let mut world = world();
-        let effect = Effect::Damage {
+        let effect = MessageEffect::Damage {
             unit: enemy(99),
             amount: 5,
         };
@@ -340,7 +359,7 @@ mod tests {
     #[test]
     fn damage_to_unknown_party_member_is_ignored() {
         let mut world = world();
-        let effect = Effect::Damage {
+        let effect = MessageEffect::Damage {
             unit: PartyMemberId(99).into(),
             amount: 5,
         };
@@ -353,7 +372,7 @@ mod tests {
     #[test]
     fn defeat_marks_party_member_dead() {
         let mut world = world();
-        let effect = Effect::Defeat { unit: MEMBER };
+        let effect = MessageEffect::Defeat { unit: MEMBER };
 
         world.state.apply(effect);
 
@@ -364,7 +383,7 @@ mod tests {
     #[test]
     fn defeat_marks_only_target_enemy_dead() {
         let mut world = world();
-        let effect = Effect::Defeat { unit: enemy(2) };
+        let effect = MessageEffect::Defeat { unit: enemy(2) };
 
         world.state.apply(effect);
 
@@ -375,7 +394,7 @@ mod tests {
     #[test]
     fn defeat_unknown_enemy_is_ignored() {
         let mut world = world();
-        let effect = Effect::Defeat { unit: enemy(99) };
+        let effect = MessageEffect::Defeat { unit: enemy(99) };
 
         world.state.apply(effect);
 

@@ -4,12 +4,16 @@ mod enemies;
 mod input;
 mod party;
 mod rule;
+mod skill;
 mod status;
 mod timer;
 mod ui;
 mod world;
 
-use battle::{ActionDetail, BattleResult, Effect, GameAction, GameUnit, Target, resolve_turn};
+use crate::app::skill::create_skills;
+use battle::{
+    ActionDetail, BattleResult, GameAction, GameUnit, MessageEffect, Target, resolve_turn,
+};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use enemies::{EnemyGroup, EnemyId, create_enemy_groups};
@@ -80,7 +84,7 @@ impl Default for App {
                 },
             ),
         ];
-        let world = World::new(party_data, create_enemy_groups());
+        let world = World::new(party_data, create_skills(), create_enemy_groups());
         let enemy_display_states = world
             .state
             .enemies()
@@ -126,7 +130,7 @@ impl App {
 
     /// 戦闘メッセージを1行進め、Effect が存在した場合にそれを返す
     /// メッセージ表示以外の BattlePhase では None を返す
-    fn advance_message(&mut self, now: Instant) -> Option<Effect> {
+    fn advance_message(&mut self, now: Instant) -> Option<MessageEffect> {
         match &mut self.battle_phase {
             BattlePhase::PartyCommandSelect { .. }
             | BattlePhase::MemberCommandInput { .. }
@@ -170,7 +174,7 @@ impl App {
         }
     }
 
-    fn apply_effect(&mut self, effect: Effect, now: Instant) {
+    fn apply_effect(&mut self, effect: MessageEffect, now: Instant) {
         let target = effect.target();
 
         // Effect を反映する前後の状態を保持しておき、変化が起きたらその時間を保持する
@@ -506,14 +510,14 @@ enum BattleEvent {
     /// 戦闘メッセージ
     Message {
         text: String,
-        effect: Option<Effect>,
+        effect: Option<MessageEffect>,
     },
     /// メッセージをクリア
     PageBreak,
 }
 
 impl BattleEvent {
-    fn message(text: String, effect: Option<Effect>) -> Self {
+    fn message(text: String, effect: Option<MessageEffect>) -> Self {
         BattleEvent::Message { text, effect }
     }
 }
@@ -1087,7 +1091,7 @@ mod tests {
                 },
                 BattleEvent::Message {
                     text: "スライムＡに5のダメージを与えた！".to_string(),
-                    effect: Some(Effect::Damage {
+                    effect: Some(MessageEffect::Damage {
                         unit: EnemyId(0).into(),
                         amount: 5,
                     }),

@@ -14,9 +14,25 @@ const CRITICAL: i32 = 12;
 /// 敵から狙われる係数、1, 0.6^2, 0.6^2...と減衰する
 const TARGET_RATIO: f64 = 0.6;
 
-const D6: Dice = Dice(6);
+pub(super) const D6: Dice = Dice(6);
 
-const D20: Dice = Dice(20);
+pub(super) const D20: Dice = Dice(20);
+
+/// ダイスを表す構造体、面数をタプルで持つ
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dice(i32);
+
+impl Dice {
+    /// ダイスを一度だけ回す
+    fn roll<T: Rng>(self, rng: &mut T) -> i32 {
+        self.roll_times(rng, 1)
+    }
+
+    /// ダイスを `count` 回回す
+    fn roll_times<T: Rng>(self, rng: &mut T, count: u32) -> i32 {
+        (0..count).map(|_| rng.random_range(1..=self.0)).sum()
+    }
+}
 
 /// 陣営（敵または味方）
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -189,22 +205,6 @@ fn damage(roll: i32, attack_bonus: AttackBonus, damage_reduction: DamageReductio
         .unsigned_abs()
 }
 
-/// ダイスを表す構造体、面数をタプルで持つ
-#[derive(Clone, Copy)]
-struct Dice(i32);
-
-impl Dice {
-    /// ダイスを一度だけ回す
-    fn roll<T: Rng>(self, rng: &mut T) -> i32 {
-        self.roll_times(rng, 1)
-    }
-
-    /// ダイスを `count` 回回す
-    fn roll_times<T: Rng>(self, rng: &mut T, count: u32) -> i32 {
-        (0..count).map(|_| rng.random_range(1..=self.0)).sum()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::app::rule;
@@ -212,7 +212,7 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, D6, D20, DamageReduction, Dodge, HitBonus,
+        AttackBonus, AttackResult, AttackRollResult, D20, D6, DamageReduction, Dodge, HitBonus,
         InitiativeRoll, Side, attack, attack_roll, damage, initiative,
     };
     use std::cmp::Ordering;
