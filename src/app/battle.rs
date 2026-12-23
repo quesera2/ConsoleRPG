@@ -1,30 +1,28 @@
 use super::BattleEvent;
-use super::enemies::{EnemyGroup, EnemyGroupId, EnemyId};
+use super::enemies::{EnemyGroupId, EnemyId};
 use super::party::{PartyMember, PartyMemberId};
 use super::rule::{AttackResult, Side, attack, choose_target, initiative};
+use super::skill::{Check, Effect, Power, SkillId};
 use super::status::Status;
 use super::world::World;
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
 
-/// 行動対象を示す
+/// 選択した対象を示す
 #[derive(Copy, Clone)]
-pub(super) enum Target {
-    Party,
+pub(super) enum Selection {
+    /// 味方グループ（味方全体は１グループとして扱う）
+    PartyGroup,
+    /// 敵グループ
     EnemyGroup(EnemyGroupId),
-}
-
-/// 行動内容を表す
-#[derive(Copy, Clone)]
-pub(super) enum ActionDetail {
-    Attack(Target),
 }
 
 /// 誰がどういう行動をしたかを表す
 #[derive(Copy, Clone)]
 pub(super) struct GameAction {
     pub(super) actor: GameUnit,
-    pub(super) action_detail: ActionDetail,
+    pub(super) skill_id: SkillId,
+    pub(super) selection: Selection,
 }
 
 /// 行動の主体・対象を示す（World から情報を引くための住所）
@@ -121,6 +119,116 @@ impl<'a> TurnResolver<'a> {
 
         initiative(status_with_actions, self.rng)
     }
+
+    fn resolve_action(&mut self, action: GameAction) {
+        let skill = self.world.master.skill(action.skill_id);
+        match skill.effect {
+            Effect::Damage { check, power } => self.resolve_damage(action, check, power),
+            Effect::Heal { .. } => todo!("回復は未実装"),
+        }
+    }
+
+    fn resolve_damage(&mut self, action: GameAction, check: Check, power: Power) {
+        // TODO: スキルによって文章を変える
+        let attacker_unit = action.actor;
+        let message = format!(
+            "{attacker_name}のこうげき！",
+            attacker_name = self.world.name(attacker_unit)
+        );
+        self.push_message_event(message, None);
+
+        // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
+        // TODO: グループ攻撃・全体攻撃をどうするか？（skill.targetを使って判定するように修正する）
+        // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
+        let defender_unit = self.find_defender_unit(action.selection);
+        let defender_name = self.world.name(defender_unit);
+
+        let attack_result = attack(
+            self.world.state.status(attacker_unit),
+            self.world.state.status(defender_unit),
+            check,
+            power,
+            self.rng,
+        );
+        match attack_result {
+            AttackResult::Miss => {
+                let message = match defender_unit {
+                    GameUnit::Party { .. } => {
+                        format!("{defender_name}はすばやくみをかわした！")
+                    }
+                    GameUnit::Enemy { .. } => {
+                        format!("ミス！　{defender_name}はダメージをうけない！")
+                    }
+                };
+                self.push_message_event(message, None);
+            }
+            AttackResult::Hit { damage } | AttackResult::CriticalHit { damage } => {
+                if matches!(attack_result, AttackResult::CriticalHit { .. }) {
+                    self.push_message_event("クリティカルヒット！".to_string(), None);
+                }
+                let damage_effect = MessageEffect::Damage {
+                    unit: defender_unit,
+                    amount: damage,
+                };
+                let message = match defender_unit {
+                    GameUnit::Party { .. } => {
+                        format!("{defender_name}は{damage}ポイントのダメージをうけた！")
+                    }
+
+                    GameUnit::Enemy { .. } => {
+                        format!("{defender_name}に{damage}ポイントのダメージをあたえた！")
+                    }
+                };
+                self.push_message_event(message, Some(damage_effect));
+            }
+        }
+
+        // 死亡判定
+        if self.world.state.hp(defender_unit).current == 0 {
+            let defeat_effect = MessageEffect::Defeat {
+                unit: defender_unit,
+            };
+            let message = match defender_unit {
+                GameUnit::Party { .. } => format!("{defender_name}はたおれた。"),
+                GameUnit::Enemy { .. } => format!("{defender_name}をやっつけた。"),
+            };
+            self.push_message_event(message, Some(defeat_effect));
+        }
+    }
+
+    #[must_use]
+    fn find_defender_unit(&mut self, selection: Selection) -> GameUnit {
+        match selection {
+            Selection::PartyGroup => self.choose_living_member().into(),
+            Selection::EnemyGroup(enemy_group_id) => {
+                self.choose_minimum_hp_enemy(enemy_group_id).into()
+            }
+        }
+    }
+
+    #[must_use]
+    fn choose_living_member(&mut self) -> PartyMemberId {
+        let living_members: Vec<&PartyMember> = self.world.state.living_members().collect();
+        let index = choose_target(living_members.len(), self.rng);
+        living_members[index].id
+    }
+
+    #[must_use]
+    fn choose_minimum_hp_enemy(&self, enemy_group_id: EnemyGroupId) -> EnemyId {
+        self.world
+            .state
+            .enemy_groups
+            .iter()
+            .find(|g| g.id == enemy_group_id)
+            .and_then(|g| {
+                g.enemies
+                    .iter()
+                    .filter(|e| !e.is_dead)
+                    .min_by_key(|e| e.vitals.hp.current)
+                    .map(|e| e.id)
+            })
+            .expect("全滅しているグループには攻撃しない")
+    }
 }
 
 pub(super) fn resolve_turn(
@@ -136,7 +244,8 @@ pub(super) fn resolve_turn(
         .enemies()
         .map(|e| GameAction {
             actor: e.id.into(),
-            action_detail: ActionDetail::Attack(Target::Party),
+            selection: Selection::PartyGroup,
+            skill_id: world.attack_skill_id(e.id.into()),
         })
         .collect();
 
@@ -159,9 +268,7 @@ pub(super) fn resolve_turn(
             resolver.push_page_break_event();
         }
 
-        match action.action_detail {
-            ActionDetail::Attack(target) => resolve_attack(&mut resolver, action.actor, target),
-        }
+        resolver.resolve_action(action);
 
         if resolver.is_battle_finished() {
             break;
@@ -169,101 +276,4 @@ pub(super) fn resolve_turn(
     }
 
     resolver.battle_event_queue
-}
-
-fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) {
-    let message = format!(
-        "{attacker_name}のこうげき！",
-        attacker_name = resolver.world.name(actor)
-    );
-    resolver.push_message_event(message, None);
-
-    // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
-    // TODO: グループ攻撃・全体攻撃をどうするか？
-    // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
-    let defender_unit = find_defender_unit(target, resolver);
-    let defender_name = resolver.world.name(defender_unit);
-
-    let attack_result = attack(
-        resolver.world.state.status(actor),
-        resolver.world.state.status(defender_unit),
-        resolver.rng,
-    );
-    match attack_result {
-        AttackResult::Miss => {
-            let message = match defender_unit {
-                GameUnit::Party { .. } => format!("{defender_name}はすばやくみをかわした！"),
-                GameUnit::Enemy { .. } => format!("ミス！　{defender_name}はダメージをうけない！"),
-            };
-            resolver.push_message_event(message, None);
-        }
-        AttackResult::Hit { damage } | AttackResult::CriticalHit { damage } => {
-            if matches!(attack_result, AttackResult::CriticalHit { .. }) {
-                resolver.push_message_event("クリティカルヒット！".to_string(), None);
-            }
-            let damage_effect = MessageEffect::Damage {
-                unit: defender_unit,
-                amount: damage,
-            };
-            let message = match defender_unit {
-                GameUnit::Party { .. } => {
-                    format!("{defender_name}は{damage}ポイントのダメージをうけた！")
-                }
-
-                GameUnit::Enemy { .. } => {
-                    format!("{defender_name}に{damage}ポイントのダメージをあたえた！")
-                }
-            };
-            resolver.push_message_event(message, Some(damage_effect));
-        }
-    }
-
-    // 死亡判定
-    if resolver.world.state.hp(defender_unit).current == 0 {
-        let defeat_effect = MessageEffect::Defeat {
-            unit: defender_unit,
-        };
-        let message = match defender_unit {
-            GameUnit::Party { .. } => format!("{defender_name}はたおれた。"),
-            GameUnit::Enemy { .. } => format!("{defender_name}をやっつけた。"),
-        };
-        resolver.push_message_event(message, Some(defeat_effect));
-    }
-}
-
-#[must_use]
-fn find_defender_unit(target: Target, resolver: &mut TurnResolver) -> GameUnit {
-    match target {
-        Target::Party => {
-            choose_living_member(resolver.world.state.living_members(), resolver.rng).into()
-        }
-        Target::EnemyGroup(enemy_group_id) => {
-            choose_minimum_hp_enemy(&resolver.world.state.enemy_groups, enemy_group_id).into()
-        }
-    }
-}
-
-#[must_use]
-fn choose_living_member<'a>(
-    living_members: impl Iterator<Item = &'a PartyMember>,
-    rng: &mut StdRng,
-) -> PartyMemberId {
-    let living_members: Vec<&PartyMember> = living_members.collect();
-    let index = choose_target(living_members.len(), rng);
-    living_members[index].id
-}
-
-#[must_use]
-fn choose_minimum_hp_enemy(enemy_groups: &[EnemyGroup], enemy_group_id: EnemyGroupId) -> EnemyId {
-    enemy_groups
-        .iter()
-        .find(|g| g.id == enemy_group_id)
-        .and_then(|g| {
-            g.enemies
-                .iter()
-                .filter(|e| !e.is_dead)
-                .min_by_key(|e| e.vitals.hp.current)
-                .map(|e| e.id)
-        })
-        .expect("全滅しているグループには攻撃しない")
 }

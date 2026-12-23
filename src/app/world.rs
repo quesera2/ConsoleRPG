@@ -42,6 +42,16 @@ impl World {
             GameUnit::Enemy { enemy_id } => self.state.enemy(enemy_id).display_name(),
         }
     }
+
+    /// 通常攻撃の ID を引く
+    /// TODO: 敵の処理は後で変更する想定
+    pub(super) fn attack_skill_id(&self, unit: GameUnit) -> SkillId {
+        match unit {
+            GameUnit::Party { member_id } => self.master.party_data(member_id).attack_skill_id,
+            // TODO: ステップ8で MasterData に移す
+            GameUnit::Enemy { enemy_id } => self.state.enemy(enemy_id).enemy_type.attack_id(),
+        }
+    }
 }
 
 /// 戦闘中に変わらないデータ
@@ -63,7 +73,7 @@ impl MasterData {
             .expect("生成したパーティーメンバーを指定するため、必ず存在する")
     }
 
-    fn skill(&self, skill_id: SkillId) -> &Skill {
+    pub(super) fn skill(&self, skill_id: SkillId) -> &Skill {
         self.skill_data
             .get(&skill_id)
             .expect("マスターとして登録したスキルを指定するため、必ず存在する。")
@@ -197,7 +207,7 @@ impl BattleState {
 mod tests {
     use super::*;
     use crate::app::enemies::{EnemyGroupId, EnemyType};
-    use crate::app::skill::create_skills;
+    use crate::app::skill::{NORMAL_ATTACK_SKILL_ID, create_skills};
 
     const MEMBER_ID: PartyMemberId = PartyMemberId(1);
     // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する
@@ -211,14 +221,14 @@ mod tests {
 
     /// パーティー1人（HP30）、グループ0にスライム2体（ID 0, 1）、グループ1にスライム1体（ID 2）
     fn world() -> World {
-        let party_data = PartyData::new(
-            MEMBER_ID,
-            "ゆうしゃ".to_string(),
-            Vitals {
+        let party_data = PartyData {
+            id: MEMBER_ID,
+            name: "ゆうしゃ".to_string(),
+            vitals: Vitals {
                 hp: Pool::full(30),
                 mp: Pool::full(10),
             },
-            Status {
+            status: Status {
                 strength: 16,
                 agility: 11,
                 vitality: 12,
@@ -226,7 +236,8 @@ mod tests {
                 dexterity: 14,
                 charisma: 9,
             },
-        );
+            attack_skill_id: NORMAL_ATTACK_SKILL_ID,
+        };
         let enemy_groups = vec![
             EnemyGroup {
                 id: EnemyGroupId(0),

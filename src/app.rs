@@ -10,21 +10,19 @@ mod timer;
 mod ui;
 mod world;
 
-use crate::app::skill::create_skills;
-use battle::{
-    ActionDetail, BattleResult, GameAction, GameUnit, MessageEffect, Target, resolve_turn,
-};
+use battle::{BattleResult, GameAction, GameUnit, MessageEffect, Selection, resolve_turn};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use enemies::{EnemyGroup, EnemyId, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
-use party::{PartyData, PartyMemberId};
+use party::{PartyMemberId, create_party_data};
 use rand::{
     SeedableRng,
     rngs::{StdRng, SysRng},
 };
 use ratatui::DefaultTerminal;
-use status::{HpChangedReason, Pool, Status, Vitals};
+use skill::create_skills;
+use status::HpChangedReason;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
@@ -50,41 +48,7 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        let party_data = vec![
-            PartyData::new(
-                PartyMemberId(1),
-                "ゆうしゃ".to_string(),
-                Vitals {
-                    hp: Pool::full(30),
-                    mp: Pool::full(10),
-                },
-                Status {
-                    strength: 16,
-                    agility: 11,
-                    vitality: 12,
-                    intelligence: 8,
-                    dexterity: 14,
-                    charisma: 9,
-                },
-            ),
-            PartyData::new(
-                PartyMemberId(2),
-                "けんじゃ".to_string(),
-                Vitals {
-                    hp: Pool::full(18),
-                    mp: Pool::full(22),
-                },
-                Status {
-                    strength: 8,
-                    agility: 16,
-                    vitality: 8,
-                    intelligence: 17,
-                    dexterity: 12,
-                    charisma: 9,
-                },
-            ),
-        ];
-        let world = World::new(party_data, create_skills(), create_enemy_groups());
+        let world = World::new(create_party_data(), create_skills(), create_enemy_groups());
         let enemy_display_states = world
             .state
             .enemies()
@@ -402,9 +366,11 @@ impl App {
                 let Some(member_id) = self.current_input_member() else {
                     return;
                 };
+                let actor: GameUnit = member_id.into();
                 selected_commands.push(GameAction {
-                    actor: member_id.into(),
-                    action_detail: ActionDetail::Attack(Target::EnemyGroup(group.id)),
+                    actor,
+                    skill_id: self.world.attack_skill_id(actor),
+                    selection: Selection::EnemyGroup(group.id),
                 });
 
                 // まだ未入力のメンバーを探す
@@ -786,9 +752,13 @@ mod tests {
         ));
         assert_eq!(selected_commands.len(), 1);
         assert_eq!(selected_commands[0].actor, GameUnit::from(first));
+        assert_eq!(
+            selected_commands[0].skill_id,
+            app.world.attack_skill_id(first.into())
+        );
         assert!(matches!(
-            selected_commands[0].action_detail,
-            ActionDetail::Attack(Target::EnemyGroup(id)) if id == group_id
+            selected_commands[0].selection,
+            Selection::EnemyGroup(id) if id == group_id
         ));
         assert_eq!(app.current_input_member(), Some(member_id(&app, 1)));
     }
@@ -935,11 +905,11 @@ mod tests {
 
     /// パーティーの index 番目のメンバーが、先頭の敵グループを攻撃する行動
     fn attack_action(app: &App, index: usize) -> GameAction {
+        let actor = member_id(app, index).into();
         GameAction {
-            actor: member_id(app, index).into(),
-            action_detail: ActionDetail::Attack(Target::EnemyGroup(
-                app.world.state.enemy_groups[0].id,
-            )),
+            actor,
+            skill_id: app.world.attack_skill_id(actor),
+            selection: Selection::EnemyGroup(app.world.state.enemy_groups[0].id),
         }
     }
 

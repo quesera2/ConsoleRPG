@@ -1,3 +1,4 @@
+use super::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
 use super::status::{Pool, Status, Vitals};
 use ratatui::text::Line;
 
@@ -74,6 +75,12 @@ impl EnemyType {
     pub(super) fn data(self) -> &'static EnemyData {
         match self {
             EnemyType::Slime => &SLIME,
+        }
+    }
+
+    pub(super) fn attack_id(self) -> SkillId {
+        match self {
+            EnemyType::Slime => NORMAL_ATTACK_SKILL_ID,
         }
     }
 }

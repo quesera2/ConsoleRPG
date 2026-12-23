@@ -1,3 +1,4 @@
+use super::skill::{Check, Power};
 use super::status::Status;
 use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
 use std::cmp::Ordering;
@@ -116,6 +117,8 @@ pub(super) enum AttackResult {
 pub(super) fn attack<T: Rng>(
     attacker_status: Status,
     defender_status: Status,
+    check: Check,
+    power: Power,
     rng: &mut T,
 ) -> AttackResult {
     let hit_bonus = attacker_status.hit_bonus();
@@ -123,15 +126,31 @@ pub(super) fn attack<T: Rng>(
     let attack_bonus = attacker_status.attack_bonus();
     let damage_reduction = defender_status.damage_reduction();
 
-    // 攻撃判定
-    match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
-        AttackRollResult::Miss => AttackResult::Miss,
-        AttackRollResult::Hit => AttackResult::Hit {
-            damage: damage(D6.roll(rng), attack_bonus, damage_reduction),
-        },
-        AttackRollResult::CriticalHit => AttackResult::CriticalHit {
-            damage: damage(D6.roll_times(rng, 2), attack_bonus, damage_reduction),
-        },
+    match check {
+        Check::AttackRoll => {
+            let damage_result = |roll| damage(roll, attack_bonus, damage_reduction, power.flat);
+            // 攻撃判定
+            match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
+                AttackRollResult::Miss => AttackResult::Miss,
+                AttackRollResult::Hit => AttackResult::Hit {
+                    damage: damage_result(power.roll(rng)),
+                },
+                AttackRollResult::CriticalHit => AttackResult::CriticalHit {
+                    damage: damage_result(power.roll_critical(rng)),
+                },
+            }
+        }
+        Check::SavingThrow => todo!("耐性チェックする攻撃は未実装"),
+    }
+}
+
+impl Power {
+    fn roll<T: Rng>(self, rng: &mut T) -> i32 {
+        self.dice.roll_times(rng, self.count)
+    }
+
+    fn roll_critical<T: Rng>(self, rng: &mut T) -> i32 {
+        self.dice.roll_times(rng, self.count * 2)
     }
 }
 
@@ -199,8 +218,13 @@ fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> AttackRollResult
 }
 
 /// ダメージ計算、`roll` はクリティカルならダメージのサイコロを2回分振った合計
-fn damage(roll: i32, attack_bonus: AttackBonus, damage_reduction: DamageReduction) -> u32 {
-    (roll + attack_bonus.0 - damage_reduction.0)
+fn damage(
+    roll: i32,
+    attack_bonus: AttackBonus,
+    damage_reduction: DamageReduction,
+    flat_damage: i32,
+) -> u32 {
+    (roll + attack_bonus.0 - damage_reduction.0 + flat_damage)
         .max(1)
         .unsigned_abs()
 }
@@ -208,11 +232,12 @@ fn damage(roll: i32, attack_bonus: AttackBonus, damage_reduction: DamageReductio
 #[cfg(test)]
 mod tests {
     use crate::app::rule;
+    use crate::app::skill::{Check, Power};
     use crate::app::status::Status;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, D20, D6, DamageReduction, Dodge, HitBonus,
+        AttackBonus, AttackResult, AttackRollResult, D6, D20, DamageReduction, Dodge, HitBonus,
         InitiativeRoll, Side, attack, attack_roll, damage, initiative,
     };
     use std::cmp::Ordering;
@@ -226,6 +251,15 @@ mod tests {
             intelligence: 10,
             dexterity,
             charisma: 10,
+        }
+    }
+
+    /// こうげき相当の威力（1d6、固定値なし）
+    fn power_1d6() -> Power {
+        Power {
+            flat: 0,
+            dice: D6,
+            count: 1,
         }
     }
 
@@ -360,27 +394,54 @@ mod tests {
 
     #[test]
     fn damage_adds_bonus_to_roll() {
-        assert_eq!(damage(4, AttackBonus(3), DamageReduction(0)), 7);
+        assert_eq!(damage(4, AttackBonus(3), DamageReduction(0), 0), 7);
     }
 
     #[test]
     fn damage_subtracts_reduction() {
-        assert_eq!(damage(4, AttackBonus(3), DamageReduction(2)), 5);
+        assert_eq!(damage(4, AttackBonus(3), DamageReduction(2), 0), 5);
     }
 
     #[test]
     fn damage_is_at_least_one_when_total_is_zero() {
-        assert_eq!(damage(3, AttackBonus(-3), DamageReduction(0)), 1);
+        assert_eq!(damage(3, AttackBonus(-3), DamageReduction(0), 0), 1);
     }
 
     #[test]
     fn damage_is_at_least_one_when_total_is_negative() {
-        assert_eq!(damage(1, AttackBonus(-3), DamageReduction(0)), 1);
+        assert_eq!(damage(1, AttackBonus(-3), DamageReduction(0), 0), 1);
     }
 
     #[test]
     fn damage_is_at_least_one_when_reduction_exceeds_total() {
-        assert_eq!(damage(2, AttackBonus(0), DamageReduction(5)), 1);
+        assert_eq!(damage(2, AttackBonus(0), DamageReduction(5), 0), 1);
+    }
+
+    #[test]
+    fn damage_adds_flat_value() {
+        assert_eq!(damage(4, AttackBonus(3), DamageReduction(0), 2), 9);
+    }
+
+    #[test]
+    fn damage_reduction_applies_to_flat_value() {
+        // 出目＋固定値をまとめて軽減してから最低 1 にする（2 + 0 - 2 + 3 = 3）
+        assert_eq!(damage(2, AttackBonus(0), DamageReduction(2), 3), 3);
+    }
+
+    #[test]
+    fn power_roll_stays_within_range() {
+        let mut rng = StdRng::seed_from_u64(0);
+        let power = Power {
+            flat: 0,
+            dice: D6,
+            count: 2,
+        };
+        for _ in 0..1000 {
+            // 2d6
+            assert!((2..=12).contains(&power.roll(&mut rng)));
+            // クリティカルはダイスの個数が2倍（4d6）
+            assert!((4..=24).contains(&power.roll_critical(&mut rng)));
+        }
     }
 
     #[test]
@@ -398,10 +459,28 @@ mod tests {
         // スライムの軽減は 0 なので、命中は 1d6 + 3 = 4〜9、クリティカルは 2d6 + 3 = 5〜15
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
-            match attack(hero(), slime(), &mut rng) {
+            match attack(hero(), slime(), Check::AttackRoll, power_1d6(), &mut rng) {
                 AttackResult::Miss => {}
                 AttackResult::Hit { damage } => assert!((4..=9).contains(&damage)),
                 AttackResult::CriticalHit { damage } => assert!((5..=15).contains(&damage)),
+            }
+        }
+    }
+
+    #[test]
+    fn attack_uses_skill_power() {
+        // 2 + 2d6 の威力：命中は 2d6 + 2 + 3 = 7〜17、クリティカルは 4d6 + 2 + 3 = 9〜29
+        let power = Power {
+            flat: 2,
+            dice: D6,
+            count: 2,
+        };
+        let mut rng = StdRng::seed_from_u64(0);
+        for _ in 0..1000 {
+            match attack(hero(), slime(), Check::AttackRoll, power, &mut rng) {
+                AttackResult::Miss => {}
+                AttackResult::Hit { damage } => assert!((7..=17).contains(&damage)),
+                AttackResult::CriticalHit { damage } => assert!((9..=29).contains(&damage)),
             }
         }
     }
@@ -411,7 +490,7 @@ mod tests {
         // スライムに対しては 1ゾロ以外すべて当たる（2 + 2 ≧ 1）ので、外れも出ることで出目が判定に使われていると確かめる
         let mut rng = StdRng::seed_from_u64(0);
         let results: Vec<AttackResult> = (0..1000)
-            .map(|_| attack(hero(), slime(), &mut rng))
+            .map(|_| attack(hero(), slime(), Check::AttackRoll, power_1d6(), &mut rng))
             .collect();
         assert!(results.iter().any(|r| matches!(r, AttackResult::Miss)));
         assert!(

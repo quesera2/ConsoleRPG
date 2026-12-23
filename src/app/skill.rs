@@ -1,8 +1,11 @@
 use super::rule::{D6, Dice};
 
+/// 通常攻撃のスキル ID
+pub(super) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
+
 pub(super) fn create_skills() -> Vec<Skill> {
     vec![Skill {
-        id: SkillId(1),
+        id: NORMAL_ATTACK_SKILL_ID,
         name: "こうげき".to_string(),
         description: "そうびした　ぶきで\nこうげきする".to_string(),
         cost: None,
@@ -16,7 +19,7 @@ pub(super) fn create_skills() -> Vec<Skill> {
 }
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
-pub(super) struct SkillId(u8);
+pub(super) struct SkillId(pub(super) u8);
 
 /// アクションのターゲット種類
 #[derive(Copy, Clone, Debug)]
