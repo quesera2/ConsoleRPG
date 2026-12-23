@@ -5,26 +5,62 @@ use super::status::{Pool, Status, Vitals};
 
 /// 敵や味方のデータをまとめたもの
 ///
-/// `GameUnit`（住所）を渡して、名前や HP などを引く
+/// `GameUnit`（住所）を渡して、名前や HP などを引く。
+/// 戦闘中に変わらない `master` と、変わる `state` に分けている。（分割借用のため）
 #[derive(Clone)]
 pub(super) struct World {
-    /// パーティーメンバーのマスターデータ
-    pub(super) party_data: Vec<PartyData>,
-    /// 戦闘中のパーティーメンバーの状態
-    pub(super) party_members: Vec<PartyMember>,
-    pub(super) enemy_groups: Vec<EnemyGroup>,
+    pub(super) master: MasterData,
+    pub(super) state: BattleState,
 }
 
 impl World {
     pub(super) fn new(party_data: Vec<PartyData>, enemy_groups: Vec<EnemyGroup>) -> Self {
         let party_members = party_data.iter().map(PartyMember::new).collect();
         Self {
-            party_data,
-            party_members,
-            enemy_groups,
+            master: MasterData { party_data },
+            state: BattleState {
+                party_members,
+                enemy_groups,
+            },
         }
     }
 
+    /// 名前を引く（味方は `master`、敵は `state` から）
+    pub(super) fn name(&self, unit: GameUnit) -> String {
+        match unit {
+            GameUnit::Party { member_id } => self.master.party_data(member_id).name.clone(),
+            GameUnit::Enemy { enemy_id } => self.state.enemy(enemy_id).display_name(),
+        }
+    }
+}
+
+/// 戦闘中に変わらないデータ
+#[derive(Clone)]
+pub(super) struct MasterData {
+    /// パーティーメンバーのマスターデータ
+    pub(super) party_data: Vec<PartyData>,
+}
+
+impl MasterData {
+    /// # Panics
+    /// 指定したメンバーの正本が存在しない場合
+    fn party_data(&self, member_id: PartyMemberId) -> &PartyData {
+        self.party_data
+            .iter()
+            .find(|d| d.id == member_id)
+            .expect("生成したパーティーメンバーを指定するため、必ず存在する")
+    }
+}
+
+/// 戦闘中に変わるデータ
+#[derive(Clone)]
+pub(super) struct BattleState {
+    /// 戦闘中のパーティーメンバーの状態
+    pub(super) party_members: Vec<PartyMember>,
+    pub(super) enemy_groups: Vec<EnemyGroup>,
+}
+
+impl BattleState {
     pub(super) fn living_members(&self) -> impl Iterator<Item = &PartyMember> {
         self.party_members.iter().filter(|m| !m.is_dead)
     }
@@ -35,13 +71,6 @@ impl World {
 
     pub(super) fn has_dead_member(&self) -> bool {
         self.party_members.iter().any(|m| m.is_dead)
-    }
-
-    pub(super) fn name(&self, unit: GameUnit) -> String {
-        match unit {
-            GameUnit::Party { member_id } => self.party_data(member_id).name.clone(),
-            GameUnit::Enemy { enemy_id } => self.enemy(enemy_id).display_name(),
-        }
     }
 
     pub(super) fn is_dead(&self, unit: GameUnit) -> bool {
@@ -110,15 +139,6 @@ impl World {
             }
             GameUnit::Enemy { enemy_id } => self.get_enemy_mut(enemy_id).map(|e| &mut e.vitals),
         }
-    }
-
-    /// # Panics
-    /// 指定したメンバーの正本が存在しない場合
-    fn party_data(&self, member_id: PartyMemberId) -> &PartyData {
-        self.party_data
-            .iter()
-            .find(|d| d.id == member_id)
-            .expect("生成したパーティーメンバーを指定するため、必ず存在する")
     }
 
     /// # Panics
@@ -206,6 +226,7 @@ mod tests {
     /// グループごとの HP 一覧
     fn enemy_hps(world: &World) -> Vec<Vec<u32>> {
         world
+            .state
             .enemy_groups
             .iter()
             .map(|g| g.enemies.iter().map(|e| e.vitals.hp.current).collect())
@@ -215,6 +236,7 @@ mod tests {
     /// グループごとの撃破フラグ一覧
     fn enemy_deaths(world: &World) -> Vec<Vec<bool>> {
         world
+            .state
             .enemy_groups
             .iter()
             .map(|g| g.enemies.iter().map(|e| e.is_dead).collect())
@@ -223,14 +245,19 @@ mod tests {
 
     /// すべての敵を撃破済みにする
     fn defeat_all_enemies(world: &mut World) {
-        for enemy in world.enemy_groups.iter_mut().flat_map(|g| &mut g.enemies) {
+        for enemy in world
+            .state
+            .enemy_groups
+            .iter_mut()
+            .flat_map(|g| &mut g.enemies)
+        {
             enemy.is_dead = true;
         }
     }
 
     /// パーティー全員を撃破済みにする
     fn defeat_all_members(world: &mut World) {
-        for member in &mut world.party_members {
+        for member in &mut world.state.party_members {
             member.is_dead = true;
         }
     }
@@ -250,9 +277,9 @@ mod tests {
             amount: 7,
         };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
-        assert_eq!(world.hp(MEMBER).current, 23);
+        assert_eq!(world.state.hp(MEMBER).current, 23);
         assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![15]]);
     }
 
@@ -264,9 +291,9 @@ mod tests {
             amount: 7,
         };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
-        assert_eq!(world.party_data[0].vitals.hp.current, 30);
+        assert_eq!(world.master.party_data[0].vitals.hp.current, 30);
     }
 
     #[test]
@@ -277,10 +304,10 @@ mod tests {
             amount: 5,
         };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
         assert_eq!(enemy_hps(&world), vec![vec![15, 10], vec![15]]);
-        assert_eq!(world.hp(MEMBER).current, 30);
+        assert_eq!(world.state.hp(MEMBER).current, 30);
     }
 
     #[test]
@@ -291,7 +318,7 @@ mod tests {
             amount: 5,
         };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
         assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![10]]);
     }
@@ -304,10 +331,10 @@ mod tests {
             amount: 5,
         };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
         assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![15]]);
-        assert_eq!(world.hp(MEMBER).current, 30);
+        assert_eq!(world.state.hp(MEMBER).current, 30);
     }
 
     #[test]
@@ -318,9 +345,9 @@ mod tests {
             amount: 5,
         };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
-        assert_eq!(world.hp(MEMBER).current, 30);
+        assert_eq!(world.state.hp(MEMBER).current, 30);
     }
 
     #[test]
@@ -328,9 +355,9 @@ mod tests {
         let mut world = world();
         let effect = Effect::Defeat { unit: MEMBER };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
-        assert!(world.is_dead(MEMBER));
+        assert!(world.state.is_dead(MEMBER));
         assert_eq!(enemy_deaths(&world), vec![vec![false, false], vec![false]]);
     }
 
@@ -339,10 +366,10 @@ mod tests {
         let mut world = world();
         let effect = Effect::Defeat { unit: enemy(2) };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
         assert_eq!(enemy_deaths(&world), vec![vec![false, false], vec![true]]);
-        assert!(!world.is_dead(MEMBER));
+        assert!(!world.state.is_dead(MEMBER));
     }
 
     #[test]
@@ -350,26 +377,26 @@ mod tests {
         let mut world = world();
         let effect = Effect::Defeat { unit: enemy(99) };
 
-        world.apply(effect);
+        world.state.apply(effect);
 
         assert_eq!(enemy_deaths(&world), vec![vec![false, false], vec![false]]);
-        assert!(!world.is_dead(MEMBER));
+        assert!(!world.state.is_dead(MEMBER));
     }
 
     #[test]
     fn battle_continues_while_both_sides_alive() {
         let world = world();
 
-        assert!(world.check_battle_result().is_none());
+        assert!(world.state.check_battle_result().is_none());
     }
 
     #[test]
     fn battle_continues_while_any_enemy_alive() {
         let mut world = world();
         defeat_all_enemies(&mut world);
-        world.enemy_groups[1].enemies[0].is_dead = false;
+        world.state.enemy_groups[1].enemies[0].is_dead = false;
 
-        assert!(world.check_battle_result().is_none());
+        assert!(world.state.check_battle_result().is_none());
     }
 
     #[test]
@@ -378,7 +405,7 @@ mod tests {
         defeat_all_enemies(&mut world);
 
         assert!(matches!(
-            world.check_battle_result(),
+            world.state.check_battle_result(),
             Some(BattleResult::Win)
         ));
     }
@@ -389,7 +416,7 @@ mod tests {
         defeat_all_members(&mut world);
 
         assert!(matches!(
-            world.check_battle_result(),
+            world.state.check_battle_result(),
             Some(BattleResult::Lose)
         ));
     }
@@ -401,7 +428,7 @@ mod tests {
         defeat_all_enemies(&mut world);
 
         assert!(matches!(
-            world.check_battle_result(),
+            world.state.check_battle_result(),
             Some(BattleResult::Lose)
         ));
     }

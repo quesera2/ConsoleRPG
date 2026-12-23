@@ -99,7 +99,7 @@ impl<'a> TurnResolver<'a> {
 
     fn push_message_event(&mut self, message: String, effect: Option<Effect>) {
         if let Some(effect) = effect {
-            self.world.apply(effect);
+            self.world.state.apply(effect);
         }
         self.battle_event_queue
             .push_back(BattleEvent::message(message, effect));
@@ -110,13 +110,13 @@ impl<'a> TurnResolver<'a> {
     }
 
     fn is_battle_finished(&self) -> bool {
-        self.world.check_battle_result().is_some()
+        self.world.state.check_battle_result().is_some()
     }
 
     fn order_by_initiative(&mut self, game_actions: Vec<GameAction>) -> Vec<GameAction> {
         let status_with_actions: Vec<(Status, Side, GameAction)> = game_actions
             .into_iter()
-            .map(|a| (self.world.status(a.actor), a.actor.side(), a))
+            .map(|a| (self.world.state.status(a.actor), a.actor.side(), a))
             .collect();
 
         initiative(status_with_actions, self.rng)
@@ -132,6 +132,7 @@ pub(super) fn resolve_turn(
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
+        .state
         .enemies()
         .map(|e| GameAction {
             actor: e.id.into(),
@@ -150,7 +151,7 @@ pub(super) fn resolve_turn(
 
     // それぞれの行動を適用する
     for action in actions {
-        if resolver.world.is_dead(action.actor) {
+        if resolver.world.state.is_dead(action.actor) {
             continue;
         }
 
@@ -184,8 +185,8 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
     let defender_name = resolver.world.name(defender_unit);
 
     let attack_result = attack(
-        resolver.world.status(actor),
-        resolver.world.status(defender_unit),
+        resolver.world.state.status(actor),
+        resolver.world.state.status(defender_unit),
         resolver.rng,
     );
     match attack_result {
@@ -218,7 +219,7 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
     }
 
     // 死亡判定
-    if resolver.world.hp(defender_unit).current == 0 {
+    if resolver.world.state.hp(defender_unit).current == 0 {
         let defeat_effect = Effect::Defeat {
             unit: defender_unit,
         };
@@ -233,9 +234,11 @@ fn resolve_attack(resolver: &mut TurnResolver, actor: GameUnit, target: Target) 
 #[must_use]
 fn find_defender_unit(target: Target, resolver: &mut TurnResolver) -> GameUnit {
     match target {
-        Target::Party => choose_living_member(resolver.world.living_members(), resolver.rng).into(),
+        Target::Party => {
+            choose_living_member(resolver.world.state.living_members(), resolver.rng).into()
+        }
         Target::EnemyGroup(enemy_group_id) => {
-            choose_minimum_hp_enemy(&resolver.world.enemy_groups, enemy_group_id).into()
+            choose_minimum_hp_enemy(&resolver.world.state.enemy_groups, enemy_group_id).into()
         }
     }
 }

@@ -82,6 +82,7 @@ impl Default for App {
         ];
         let world = World::new(party_data, create_enemy_groups());
         let enemy_display_states = world
+            .state
             .enemies()
             .map(|e| (e.id, EnemyDisplayState::new(e.vitals.hp.current)))
             .collect();
@@ -116,7 +117,7 @@ impl App {
             self.apply_effect(effect, now);
         }
 
-        for enemy in self.world.enemies() {
+        for enemy in self.world.state.enemies() {
             let display_state = self.enemy_display_states.state_mut(enemy.id);
 
             display_state.update_displayed_hp(enemy.vitals.hp.current, now);
@@ -173,9 +174,9 @@ impl App {
         let target = effect.target();
 
         // Effect を反映する前後の状態を保持しておき、変化が起きたらその時間を保持する
-        let previous_hp = self.world.hp(target);
-        self.world.apply(effect);
-        let after_hp = self.world.hp(target);
+        let previous_hp = self.world.state.hp(target);
+        self.world.state.apply(effect);
+        let after_hp = self.world.state.hp(target);
 
         let reason = HpChangedReason::between(previous_hp.current, after_hp.current);
         if let Some(reason) = reason {
@@ -198,6 +199,7 @@ impl App {
 
     fn active_enemy_groups(&self) -> Vec<&EnemyGroup> {
         self.world
+            .state
             .enemy_groups
             .iter()
             .filter(|g| !g.is_terminated())
@@ -212,6 +214,7 @@ impl App {
                 selected_commands, ..
             } => self
                 .world
+                .state
                 .living_members()
                 .map(|m| m.id)
                 .nth(selected_commands.len()),
@@ -403,6 +406,7 @@ impl App {
                 // まだ未入力のメンバーを探す
                 match self
                     .world
+                    .state
                     .living_members()
                     .skip_while(|m| m.id != member_id)
                     .nth(1)
@@ -460,7 +464,7 @@ impl App {
         match input {
             GameInput::Confirm => {
                 if show_next {
-                    match self.world.check_battle_result() {
+                    match self.world.state.check_battle_result() {
                         Some(result) => {
                             self.battle_phase = BattlePhase::DisplayBattleResult {
                                 battle_result: result,
@@ -729,13 +733,13 @@ mod tests {
     fn down_in_enemy_select_moves_cursor() {
         let mut app = member_command_app(enemy_select(0), vec![]);
         // 初期の敵は1グループだけなので、カーソルを動かせるよう2グループ目を足す
-        let mut second_group = app.world.enemy_groups[0].clone();
+        let mut second_group = app.world.state.enemy_groups[0].clone();
         second_group.id = EnemyGroupId(1);
         // 敵の ID はグループをまたいで重複しないので、複製した敵には別の ID を振る
         for (n, enemy) in (10..).zip(&mut second_group.enemies) {
             enemy.id = EnemyId(n);
         }
-        app.world.enemy_groups.push(second_group);
+        app.world.state.enemy_groups.push(second_group);
 
         app.handle_input(Some(Input::Game(GameInput::Down)));
         let (phase, _) = member_command_input(&app);
@@ -767,7 +771,7 @@ mod tests {
     fn confirm_in_enemy_select_pushes_action_and_moves_to_next_member() {
         let mut app = member_command_app(enemy_select(0), vec![]);
         let first = member_id(&app, 0);
-        let group_id = app.world.enemy_groups[0].id;
+        let group_id = app.world.state.enemy_groups[0].id;
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
@@ -800,7 +804,7 @@ mod tests {
     #[test]
     fn dead_member_is_skipped_in_command_input() {
         let mut app = member_command_app(enemy_select(0), vec![]);
-        app.world.party_members[0].is_dead = true;
+        app.world.state.party_members[0].is_dead = true;
         // 先頭が死んでいるので、2人目から入力する
         assert_eq!(app.current_input_member(), Some(member_id(&app, 1)));
 
@@ -827,6 +831,7 @@ mod tests {
         let mut app = all_messages_shown_app();
         for enemy in app
             .world
+            .state
             .enemy_groups
             .iter_mut()
             .flat_map(|g| &mut g.enemies)
@@ -848,7 +853,7 @@ mod tests {
     #[test]
     fn confirm_in_display_message_moves_to_lose_result_when_all_members_defeated() {
         let mut app = all_messages_shown_app();
-        for member in &mut app.world.party_members {
+        for member in &mut app.world.state.party_members {
             member.is_dead = true;
         }
 
@@ -921,14 +926,16 @@ mod tests {
 
     /// パーティーの index 番目のメンバーID
     fn member_id(app: &App, index: usize) -> PartyMemberId {
-        app.world.party_members[index].id
+        app.world.state.party_members[index].id
     }
 
     /// パーティーの index 番目のメンバーが、先頭の敵グループを攻撃する行動
     fn attack_action(app: &App, index: usize) -> GameAction {
         GameAction {
             actor: member_id(app, index).into(),
-            action_detail: ActionDetail::Attack(Target::EnemyGroup(app.world.enemy_groups[0].id)),
+            action_detail: ActionDetail::Attack(Target::EnemyGroup(
+                app.world.state.enemy_groups[0].id,
+            )),
         }
     }
 
@@ -1088,14 +1095,14 @@ mod tests {
             ],
             vec![],
         );
-        let full_hp = app.world.enemy_groups[0].enemies[0].vitals.hp.current;
+        let full_hp = app.world.state.enemy_groups[0].enemies[0].vitals.hp.current;
 
         // 1行目が出た時点では、まだ HP は変わらない
         let first_shown_at = base + INITIAL_MESSAGE_INTERVAL + ONE_MS;
         app.update(first_shown_at);
         assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
         assert_eq!(
-            app.world.enemy_groups[0].enemies[0].vitals.hp.current,
+            app.world.state.enemy_groups[0].enemies[0].vitals.hp.current,
             full_hp
         );
 
@@ -1103,7 +1110,7 @@ mod tests {
         app.update(first_shown_at + MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0.len(), 2);
         assert_eq!(
-            app.world.enemy_groups[0].enemies[0].vitals.hp.current,
+            app.world.state.enemy_groups[0].enemies[0].vitals.hp.current,
             full_hp - 5
         );
     }

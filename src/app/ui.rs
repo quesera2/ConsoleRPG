@@ -46,9 +46,9 @@ impl Widget for &App {
         let bottom_area = bottom_area.offset(shake);
 
         // ステータスに応じて文字色を変更する
-        let fg_color = if self.world.has_dead_member() {
+        let fg_color = if self.world.state.has_dead_member() {
             DEAD_COLOR
-        } else if self.world.has_critical_member() {
+        } else if self.world.state.has_critical_member() {
             CRITICAL_COLOR
         } else {
             Color::White
@@ -159,7 +159,7 @@ impl Widget for &App {
 /// └──────────────────┘
 /// ```
 fn render_status(world: &World, area: Rect, buf: &mut Buffer) {
-    let members = &world.party_members;
+    let members = &world.state.party_members;
     let member_count = u16::try_from(members.len()).expect("パーティーの人数は u16 に収まる");
 
     // 枠の幅：列 × 人数 + 列の間隔 + 左右の余白 + 左右の枠線
@@ -214,17 +214,28 @@ fn render_enemies(
     buf: &mut Buffer,
 ) {
     // ゲージ1行 + 隙間1行 + 本体（一番大きい敵サイズをサーチ）
-    let height = world.enemies().map(|e| e.art().height()).max().unwrap_or(0) + 2;
+    let height = world
+        .state
+        .enemies()
+        .map(|e| e.art().height())
+        .max()
+        .unwrap_or(0)
+        + 2;
     let [row] = Layout::vertical([Constraint::Length(height)])
         .flex(Flex::Center)
         .areas(area);
     // 個体ごとに1スロット
-    let slots = Layout::horizontal(world.enemies().map(|e| Constraint::Length(e.art().width())))
-        .flex(Flex::Center)
-        .spacing(4)
-        .split(row);
+    let slots = Layout::horizontal(
+        world
+            .state
+            .enemies()
+            .map(|e| Constraint::Length(e.art().width())),
+    )
+    .flex(Flex::Center)
+    .spacing(4)
+    .split(row);
 
-    for (&slot, enemy) in slots.iter().zip(world.enemies()) {
+    for (&slot, enemy) in slots.iter().zip(world.state.enemies()) {
         let enemy_display_state = enemy_display_states.state(enemy.id);
 
         if !enemy_display_state.is_visible() {
