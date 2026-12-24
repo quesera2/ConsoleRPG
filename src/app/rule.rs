@@ -1,5 +1,5 @@
-use super::skill::{Check, Power};
-use super::status::Status;
+use crate::app::skill::{Check, Power};
+use crate::app::status::Status;
 use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
 use std::cmp::Ordering;
 use std::iter::successors;

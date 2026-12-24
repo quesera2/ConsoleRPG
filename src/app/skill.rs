@@ -1,4 +1,4 @@
-use super::rule::{D6, Dice};
+use crate::app::rule::{D6, Dice};
 
 /// 通常攻撃のスキル ID
 pub(super) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);

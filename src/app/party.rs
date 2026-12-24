@@ -1,5 +1,5 @@
-use super::status::{Pool, Status, Vitals};
-use super::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
+use crate::app::status::{Pool, Status, Vitals};
+use crate::app::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
 
 pub(super) fn create_party_data() -> Vec<PartyData> {
     vec![

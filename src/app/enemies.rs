@@ -1,6 +1,6 @@
-use super::rule::D6;
-use super::skill::{AttackMethod, Check, DamageKind, Power};
-use super::status::{Pool, Status, Vitals};
+use crate::app::rule::D6;
+use crate::app::skill::{AttackMethod, Check, DamageKind, Power};
+use crate::app::status::{Pool, Status, Vitals};
 use ratatui::text::Line;
 
 // 敵の見た目。各行の表示幅をそろえておく

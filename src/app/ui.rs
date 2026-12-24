@@ -1,8 +1,8 @@
-use super::battle::BattleResult;
-use super::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
-use super::enemies::{EnemyGroup, EnemyId};
-use super::world::World;
-use super::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
+use crate::app::battle::BattleResult;
+use crate::app::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
+use crate::app::enemies::{EnemyGroup, EnemyId};
+use crate::app::world::World;
+use crate::app::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect, Spacing};
 use ratatui::style::{Color, Style};

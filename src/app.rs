@@ -11,7 +11,7 @@ mod ui;
 mod weapon;
 mod world;
 
-use battle::{BattleResult, GameAction, GameUnit, MessageEffect, Selection, resolve_turn};
+use battle::{BattleResult, GameAction, Selection, check_battle_result, resolve_turn};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use enemies::{EnemyGroup, EnemyId, create_enemy_groups};
@@ -28,7 +28,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
 use timer::BlinkTimer;
-use world::World;
+use world::{GameUnit, MessageEffect, World};
 
 const TICK_RATE: u64 = 30;
 const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
@@ -435,7 +435,7 @@ impl App {
         match input {
             GameInput::Confirm => {
                 if show_next {
-                    match self.world.state.check_battle_result() {
+                    match check_battle_result(&self.world) {
                         Some(result) => {
                             self.battle_phase = BattlePhase::DisplayBattleResult {
                                 battle_result: result,
@@ -575,8 +575,8 @@ impl MemberCommand {
 
 #[cfg(test)]
 mod tests {
-    use super::enemies::{EnemyGroupId, EnemyId};
     use super::*;
+    use crate::app::enemies::{EnemyGroupId, EnemyId};
 
     #[test]
     fn quit_sets_should_quit() {

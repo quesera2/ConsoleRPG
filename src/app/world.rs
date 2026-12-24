@@ -1,9 +1,54 @@
-use super::battle::{BattleResult, GameUnit, MessageEffect};
-use super::enemies::{Enemy, EnemyGroup, EnemyId};
-use super::party::{PartyData, PartyMember, PartyMemberId};
-use super::skill::{AttackMethod, Skill, SkillId};
-use super::status::{Pool, Status, Vitals};
+use crate::app::enemies::{Enemy, EnemyGroup, EnemyId};
+use crate::app::party::{PartyData, PartyMember, PartyMemberId};
+use crate::app::rule::Side;
+use crate::app::skill::{AttackMethod, Skill, SkillId};
+use crate::app::status::{Pool, Status, Vitals};
 use std::collections::HashMap;
+
+/// 行動の主体・対象を示す（World から情報を引くための住所）
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(super) enum GameUnit {
+    Party { member_id: PartyMemberId },
+    Enemy { enemy_id: EnemyId },
+}
+
+impl GameUnit {
+    pub(super) fn side(self) -> Side {
+        match self {
+            GameUnit::Party { .. } => Side::Party,
+            GameUnit::Enemy { .. } => Side::Enemy,
+        }
+    }
+}
+
+impl From<PartyMemberId> for GameUnit {
+    fn from(value: PartyMemberId) -> Self {
+        Self::Party { member_id: value }
+    }
+}
+
+impl From<EnemyId> for GameUnit {
+    fn from(value: EnemyId) -> Self {
+        Self::Enemy { enemy_id: value }
+    }
+}
+
+/// 戦闘メッセージに付与する効果
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(super) enum MessageEffect {
+    /// ダメージ
+    Damage { unit: GameUnit, amount: u32 },
+    /// 撃破
+    Defeat { unit: GameUnit },
+}
+
+impl MessageEffect {
+    pub(super) fn target(&self) -> GameUnit {
+        match self {
+            MessageEffect::Damage { unit, .. } | MessageEffect::Defeat { unit } => *unit,
+        }
+    }
+}
 
 /// 敵や味方のデータをまとめたもの
 ///
@@ -150,17 +195,6 @@ impl BattleState {
         }
     }
 
-    /// 戦闘結果を表す、戦闘継続中は None
-    pub(super) fn check_battle_result(&self) -> Option<BattleResult> {
-        if self.party_members.iter().all(|m| m.is_dead) {
-            Some(BattleResult::Lose)
-        } else if self.enemies().any(|e| !e.is_dead) {
-            None
-        } else {
-            Some(BattleResult::Win)
-        }
-    }
-
     fn vitals_mut(&mut self, unit: GameUnit) -> Option<&mut Vitals> {
         match unit {
             GameUnit::Party { member_id } => {
@@ -273,25 +307,6 @@ mod tests {
             .iter()
             .map(|g| g.enemies.iter().map(|e| e.is_dead).collect())
             .collect()
-    }
-
-    /// すべての敵を撃破済みにする
-    fn defeat_all_enemies(world: &mut World) {
-        for enemy in world
-            .state
-            .enemy_groups
-            .iter_mut()
-            .flat_map(|g| &mut g.enemies)
-        {
-            enemy.is_dead = true;
-        }
-    }
-
-    /// パーティー全員を撃破済みにする
-    fn defeat_all_members(world: &mut World) {
-        for member in &mut world.state.party_members {
-            member.is_dead = true;
-        }
     }
 
     #[test]
@@ -413,55 +428,5 @@ mod tests {
 
         assert_eq!(enemy_deaths(&world), vec![vec![false, false], vec![false]]);
         assert!(!world.state.is_dead(MEMBER));
-    }
-
-    #[test]
-    fn battle_continues_while_both_sides_alive() {
-        let world = world();
-
-        assert!(world.state.check_battle_result().is_none());
-    }
-
-    #[test]
-    fn battle_continues_while_any_enemy_alive() {
-        let mut world = world();
-        defeat_all_enemies(&mut world);
-        world.state.enemy_groups[1].enemies[0].is_dead = false;
-
-        assert!(world.state.check_battle_result().is_none());
-    }
-
-    #[test]
-    fn battle_is_won_when_all_enemies_defeated() {
-        let mut world = world();
-        defeat_all_enemies(&mut world);
-
-        assert!(matches!(
-            world.state.check_battle_result(),
-            Some(BattleResult::Win)
-        ));
-    }
-
-    #[test]
-    fn battle_is_lost_when_all_members_defeated() {
-        let mut world = world();
-        defeat_all_members(&mut world);
-
-        assert!(matches!(
-            world.state.check_battle_result(),
-            Some(BattleResult::Lose)
-        ));
-    }
-
-    #[test]
-    fn lose_takes_priority_when_both_sides_defeated() {
-        let mut world = world();
-        defeat_all_members(&mut world);
-        defeat_all_enemies(&mut world);
-
-        assert!(matches!(
-            world.state.check_battle_result(),
-            Some(BattleResult::Lose)
-        ));
     }
 }
