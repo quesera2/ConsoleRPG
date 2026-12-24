@@ -132,49 +132,51 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
-    fn resolve_damage(&mut self, action: GameAction, check: Check, power: Power) {
-        // TODO: スキルによって文章を変える
-        let attacker_unit = action.actor;
-        let message = format!(
-            "{attacker_name}のこうげき！",
-            attacker_name = self.world.name(attacker_unit)
-        );
+    fn push_action_message(&mut self, skill_id: SkillId, actor_name: &str, target_name: &str) {
+        let skill = self.world.master.skill(skill_id);
+        let message = skill.format_skill_message(actor_name, target_name);
         self.push_message_event(message, None);
+    }
+
+    fn resolve_damage(&mut self, action: GameAction, check: Check, power: Power) {
+        let actor_unit = action.actor;
+        let actor_name = self.world.name(actor_unit);
 
         // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
         // TODO: グループ攻撃・全体攻撃をどうするか？（skill.targetを使って判定するように修正する）
         // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
-        let defender_unit = self.find_defender_unit(action.selection);
-        let defender_name = self.world.name(defender_unit);
+        let target_unit = self.find_defender_unit(action.selection);
+        let target_name = self.world.name(target_unit);
+
+        // TODO: ターゲットの仕組みを直したら、これをresolve_actionに移動する
+        self.push_action_message(action.skill_id, &actor_name, &target_name);
 
         let attack_result = attack(
-            self.world.state.status(attacker_unit),
-            self.world.state.status(defender_unit),
+            self.world.state.status(actor_unit),
+            self.world.state.status(target_unit),
             check,
             power,
             self.rng,
         );
         match attack_result {
-            AttackResult::Miss => self.push_miss_message(defender_unit),
-            AttackResult::Hit { damage } => self.push_damage_message(defender_unit, damage),
+            AttackResult::Miss => self.push_miss_message(target_unit),
+            AttackResult::Hit { damage } => self.push_damage_message(target_unit, damage),
             AttackResult::CriticalHit { damage } => {
                 self.push_message_event("クリティカルヒット！".to_string(), None);
-                self.push_damage_message(defender_unit, damage);
+                self.push_damage_message(target_unit, damage);
             }
             AttackResult::Resist { damage } => {
-                self.push_message_event(format!("{defender_name}はていこうした！"), None);
-                self.push_damage_message(defender_unit, damage);
+                self.push_message_event(format!("{target_name}はていこうした！"), None);
+                self.push_damage_message(target_unit, damage);
             }
         }
 
         // 死亡判定
-        if self.world.state.hp(defender_unit).current == 0 {
-            let defeat_effect = MessageEffect::Defeat {
-                unit: defender_unit,
-            };
-            let message = match defender_unit {
-                GameUnit::Party { .. } => format!("{defender_name}はたおれた。"),
-                GameUnit::Enemy { .. } => format!("{defender_name}をやっつけた。"),
+        if self.world.state.hp(target_unit).current == 0 {
+            let defeat_effect = MessageEffect::Defeat { unit: target_unit };
+            let message = match target_unit {
+                GameUnit::Party { .. } => format!("{target_name}はたおれた。"),
+                GameUnit::Enemy { .. } => format!("{target_name}をやっつけた。"),
             };
             self.push_message_event(message, Some(defeat_effect));
         }
@@ -286,4 +288,82 @@ pub(super) fn resolve_turn(
     }
 
     resolver.battle_event_queue
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::enemies::create_enemy_groups;
+    use crate::app::party::create_party_data;
+    use crate::app::skill::{FIRE_BOLT_SKILL_ID, create_skills};
+    use rand::SeedableRng;
+
+    /// ゆうしゃ（ID 1、INT 8）とけんじゃ（ID 2、INT 17）、スライム3体（グループ 0、WIS 2）
+    fn world() -> World {
+        World::new(create_party_data(), create_skills(), create_enemy_groups())
+    }
+
+    const HERO: PartyMemberId = PartyMemberId(1);
+    const SAGE: PartyMemberId = PartyMemberId(2);
+
+    /// 先頭の敵グループを狙う行動
+    fn action(actor: PartyMemberId, skill_id: SkillId) -> GameAction {
+        GameAction {
+            actor: actor.into(),
+            skill_id,
+            selection: Selection::EnemyGroup(EnemyGroupId(0)),
+        }
+    }
+
+    /// 1つの行動だけを解決して、積まれたイベントを返す
+    fn resolve_one(action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut resolver = TurnResolver::new(world(), &mut rng);
+        resolver.resolve_action(action);
+        resolver.battle_event_queue
+    }
+
+    fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message { text, .. } => Some(text.as_str()),
+                BattleEvent::PageBreak => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn normal_attack_message_uses_actor_name() {
+        let events = resolve_one(action(HERO, NORMAL_ATTACK_SKILL_ID), 0);
+        assert_eq!(texts(&events)[0], "ゆうしゃのこうげき！");
+    }
+
+    #[test]
+    fn fire_bolt_message_uses_actor_and_skill_name() {
+        let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), 0);
+        assert_eq!(texts(&events)[0], "けんじゃはファイアボルトをとなえた！");
+    }
+
+    #[test]
+    fn fire_bolt_deals_spell_damage_to_target() {
+        // けんじゃ（+3）からスライム（抵抗値 2）へは必ず効くので、2d6 のダメージがそのまま入る
+        // 命中判定ではないので、外れやクリティカルにならない
+        for seed in 0..100 {
+            let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), seed);
+            let damages: Vec<u32> = events
+                .iter()
+                .filter_map(|e| match e {
+                    BattleEvent::Message {
+                        effect: Some(MessageEffect::Damage { amount, .. }),
+                        ..
+                    } => Some(*amount),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(damages.len(), 1);
+            assert!((2..=12).contains(&damages[0]));
+            assert!(!texts(&events).contains(&"クリティカルヒット！"));
+        }
+    }
 }
