@@ -17,10 +17,12 @@ const TARGET_RATIO: f64 = 0.6;
 
 pub(super) const D6: Dice = Dice(6);
 
+pub(super) const D8: Dice = Dice(8);
+
 pub(super) const D20: Dice = Dice(20);
 
 /// ダイスを表す構造体、面数をタプルで持つ
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub(super) struct Dice(i32);
 
 impl Dice {

@@ -1,5 +1,5 @@
-use super::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
 use super::status::{Pool, Status, Vitals};
+use super::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
 
 pub(super) fn create_party_data() -> Vec<PartyData> {
     vec![
@@ -18,7 +18,7 @@ pub(super) fn create_party_data() -> Vec<PartyData> {
                 dexterity: 14,
                 charisma: 9,
             },
-            attack_skill_id: NORMAL_ATTACK_SKILL_ID,
+            weapon: LONG_SWORD,
         },
         PartyData {
             id: PartyMemberId(2),
@@ -35,7 +35,7 @@ pub(super) fn create_party_data() -> Vec<PartyData> {
                 dexterity: 12,
                 charisma: 9,
             },
-            attack_skill_id: NORMAL_ATTACK_SKILL_ID,
+            weapon: QUARTERSTAFF,
         },
     ]
 }
@@ -47,8 +47,8 @@ pub(super) struct PartyData {
     pub(super) name: String,
     pub(super) vitals: Vitals,
     pub(super) status: Status,
-    // 通常攻撃のスキルID、武器などから参照するべきだが暫定的にここで持つ
-    pub(super) attack_skill_id: SkillId,
+    /// 装備している武器（装備の仕組みがないので暫定的にここで持つ）
+    pub(super) weapon: Weapon,
 }
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]

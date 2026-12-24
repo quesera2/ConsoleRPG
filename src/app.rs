@@ -8,6 +8,7 @@ mod skill;
 mod status;
 mod timer;
 mod ui;
+mod weapon;
 mod world;
 
 use battle::{BattleResult, GameAction, GameUnit, MessageEffect, Selection, resolve_turn};
@@ -21,7 +22,7 @@ use rand::{
     rngs::{StdRng, SysRng},
 };
 use ratatui::DefaultTerminal;
-use skill::create_skills;
+use skill::{NORMAL_ATTACK_SKILL_ID, create_skills};
 use status::HpChangedReason;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -369,7 +370,7 @@ impl App {
                 let actor: GameUnit = member_id.into();
                 selected_commands.push(GameAction {
                     actor,
-                    skill_id: self.world.attack_skill_id(actor),
+                    skill_id: NORMAL_ATTACK_SKILL_ID,
                     selection: Selection::EnemyGroup(group.id),
                 });
 
@@ -752,10 +753,7 @@ mod tests {
         ));
         assert_eq!(selected_commands.len(), 1);
         assert_eq!(selected_commands[0].actor, GameUnit::from(first));
-        assert_eq!(
-            selected_commands[0].skill_id,
-            app.world.attack_skill_id(first.into())
-        );
+        assert_eq!(selected_commands[0].skill_id, NORMAL_ATTACK_SKILL_ID);
         assert!(matches!(
             selected_commands[0].selection,
             Selection::EnemyGroup(id) if id == group_id
@@ -905,10 +903,9 @@ mod tests {
 
     /// パーティーの index 番目のメンバーが、先頭の敵グループを攻撃する行動
     fn attack_action(app: &App, index: usize) -> GameAction {
-        let actor = member_id(app, index).into();
         GameAction {
-            actor,
-            skill_id: app.world.attack_skill_id(actor),
+            actor: member_id(app, index).into(),
+            skill_id: NORMAL_ATTACK_SKILL_ID,
             selection: Selection::EnemyGroup(app.world.state.enemy_groups[0].id),
         }
     }

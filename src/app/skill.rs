@@ -1,4 +1,4 @@
-use super::rule::{D6, Dice};
+use super::rule::Dice;
 
 /// 通常攻撃のスキル ID
 pub(super) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
@@ -10,11 +10,7 @@ pub(super) fn create_skills() -> Vec<Skill> {
         description: "そうびした　ぶきで\nこうげきする".to_string(),
         cost: None,
         target: TargetScope::SingleOpponent,
-        effect: Effect::Damage {
-            check: Check::AttackRoll,
-            power: Power::POWER_1D6,
-        },
-        element: DamageKind::Slash,
+        effect: Effect::AttackMethod,
     }]
 }
 
@@ -39,7 +35,7 @@ pub(super) enum TargetScope {
 }
 
 /// 判定方法
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) enum Check {
     /// 命中判定
     AttackRoll,
@@ -48,7 +44,7 @@ pub(super) enum Check {
 }
 
 /// 威力
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) struct Power {
     /// 固定値
     pub(super) flat: i32,
@@ -58,19 +54,27 @@ pub(super) struct Power {
     pub(super) count: u32,
 }
 
-impl Power {
-    const POWER_1D6: Self = Self {
-        flat: 0,
-        dice: D6,
-        count: 1,
-    };
+/// 攻撃手段（判定・威力・属性）
+///
+/// 味方は装備した武器から、敵は種族のデータから得る
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) struct AttackMethod {
+    pub(super) check: Check,
+    pub(super) power: Power,
+    pub(super) element: DamageKind,
 }
 
 /// スキル効果
 #[derive(Copy, Clone, Debug)]
 pub(super) enum Effect {
-    /// 攻撃
-    Damage { check: Check, power: Power },
+    /// 攻撃手段に依存した攻撃
+    AttackMethod,
+    /// スキル固定ダメージ攻撃
+    Damage {
+        check: Check,
+        power: Power,
+        element: DamageKind,
+    },
     /// 回復
     Heal { power: Power },
 }
@@ -83,7 +87,7 @@ pub(super) enum Cost {
 }
 
 /// 属性（フレーバー）
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) enum DamageKind {
     Slash,
     Strike,
@@ -101,5 +105,4 @@ pub(super) struct Skill {
     pub(super) cost: Option<Cost>,
     pub(super) target: TargetScope,
     pub(super) effect: Effect,
-    pub(super) element: DamageKind,
 }

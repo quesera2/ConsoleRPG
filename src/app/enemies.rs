@@ -1,4 +1,5 @@
-use super::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
+use super::rule::D6;
+use super::skill::{AttackMethod, Check, DamageKind, Power};
 use super::status::{Pool, Status, Vitals};
 use ratatui::text::Line;
 
@@ -28,6 +29,8 @@ pub(super) struct EnemyData {
     pub(super) max_hp: u32,
     pub(super) max_mp: u32,
     pub(super) status: Status,
+    /// 通常攻撃に使う攻撃手段（牙や体当たりなど、生まれつきの攻撃）
+    pub(super) attack_method: AttackMethod,
     pub(super) art: EnemyArt,
 }
 
@@ -63,6 +66,15 @@ const SLIME: EnemyData = EnemyData {
         dexterity: 6,
         charisma: 2,
     },
+    attack_method: AttackMethod {
+        check: Check::AttackRoll,
+        power: Power {
+            flat: 0,
+            dice: D6,
+            count: 1,
+        },
+        element: DamageKind::Strike,
+    },
     art: EnemyArt { lines: SLIME_ART },
 };
 
@@ -75,12 +87,6 @@ impl EnemyType {
     pub(super) fn data(self) -> &'static EnemyData {
         match self {
             EnemyType::Slime => &SLIME,
-        }
-    }
-
-    pub(super) fn attack_id(self) -> SkillId {
-        match self {
-            EnemyType::Slime => NORMAL_ATTACK_SKILL_ID,
         }
     }
 }

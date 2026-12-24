@@ -2,7 +2,7 @@ use super::BattleEvent;
 use super::enemies::{EnemyGroupId, EnemyId};
 use super::party::{PartyMember, PartyMemberId};
 use super::rule::{AttackResult, Side, attack, choose_target, initiative};
-use super::skill::{Check, Effect, Power, SkillId};
+use super::skill::{Check, Effect, NORMAL_ATTACK_SKILL_ID, Power, SkillId};
 use super::status::Status;
 use super::world::World;
 use rand::rngs::StdRng;
@@ -123,7 +123,11 @@ impl<'a> TurnResolver<'a> {
     fn resolve_action(&mut self, action: GameAction) {
         let skill = self.world.master.skill(action.skill_id);
         match skill.effect {
-            Effect::Damage { check, power } => self.resolve_damage(action, check, power),
+            Effect::AttackMethod => {
+                let attack_method = self.world.attack_method(action.actor);
+                self.resolve_damage(action, attack_method.check, attack_method.power);
+            }
+            Effect::Damage { check, power, .. } => self.resolve_damage(action, check, power),
             Effect::Heal { .. } => todo!("回復は未実装"),
         }
     }
@@ -245,7 +249,7 @@ pub(super) fn resolve_turn(
         .map(|e| GameAction {
             actor: e.id.into(),
             selection: Selection::PartyGroup,
-            skill_id: world.attack_skill_id(e.id.into()),
+            skill_id: NORMAL_ATTACK_SKILL_ID,
         })
         .collect();
 

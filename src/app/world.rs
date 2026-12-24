@@ -1,7 +1,7 @@
 use super::battle::{BattleResult, GameUnit, MessageEffect};
 use super::enemies::{Enemy, EnemyGroup, EnemyId};
 use super::party::{PartyData, PartyMember, PartyMemberId};
-use super::skill::{Skill, SkillId};
+use super::skill::{AttackMethod, Skill, SkillId};
 use super::status::{Pool, Status, Vitals};
 use std::collections::HashMap;
 
@@ -43,13 +43,14 @@ impl World {
         }
     }
 
-    /// 通常攻撃の ID を引く
-    /// TODO: 敵の処理は後で変更する想定
-    pub(super) fn attack_skill_id(&self, unit: GameUnit) -> SkillId {
+    /// 通常攻撃に使う攻撃手段を引く（味方は装備した武器、敵は種族のデータから）
+    pub(super) fn attack_method(&self, unit: GameUnit) -> AttackMethod {
         match unit {
-            GameUnit::Party { member_id } => self.master.party_data(member_id).attack_skill_id,
+            GameUnit::Party { member_id } => self.master.party_data(member_id).weapon.attack_method,
             // TODO: ステップ8で MasterData に移す
-            GameUnit::Enemy { enemy_id } => self.state.enemy(enemy_id).enemy_type.attack_id(),
+            GameUnit::Enemy { enemy_id } => {
+                self.state.enemy(enemy_id).enemy_type.data().attack_method
+            }
         }
     }
 }
@@ -207,7 +208,8 @@ impl BattleState {
 mod tests {
     use super::*;
     use crate::app::enemies::{EnemyGroupId, EnemyType};
-    use crate::app::skill::{NORMAL_ATTACK_SKILL_ID, create_skills};
+    use crate::app::skill::create_skills;
+    use crate::app::weapon::LONG_SWORD;
 
     const MEMBER_ID: PartyMemberId = PartyMemberId(1);
     // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する
@@ -236,7 +238,7 @@ mod tests {
                 dexterity: 14,
                 charisma: 9,
             },
-            attack_skill_id: NORMAL_ATTACK_SKILL_ID,
+            weapon: LONG_SWORD,
         };
         let enemy_groups = vec![
             EnemyGroup {
