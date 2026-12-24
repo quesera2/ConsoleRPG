@@ -1,13 +1,19 @@
-use crate::app::enemies::{Enemy, EnemyGroup, EnemyId};
-use crate::app::party::{PartyData, PartyMember, PartyMemberId};
-use crate::app::rule::Side;
-use crate::app::skill::{AttackMethod, Skill, SkillId};
-use crate::app::status::{Pool, Status, Vitals};
+use crate::game::enemies::{Enemy, EnemyGroup, EnemyId};
+use crate::game::party::{PartyData, PartyMember, PartyMemberId};
+use crate::game::skill::{AttackMethod, Skill, SkillId};
+use crate::game::status::{Pool, Status, Vitals};
 use std::collections::HashMap;
+
+/// 陣営（敵または味方）
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Side {
+    Party,
+    Enemy,
+}
 
 /// 行動の主体・対象を示す（World から情報を引くための住所）
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum GameUnit {
+pub(crate) enum GameUnit {
     Party { member_id: PartyMemberId },
     Enemy { enemy_id: EnemyId },
 }
@@ -35,7 +41,7 @@ impl From<EnemyId> for GameUnit {
 
 /// 戦闘メッセージに付与する効果
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum MessageEffect {
+pub(crate) enum MessageEffect {
     /// ダメージ
     Damage { unit: GameUnit, amount: u32 },
     /// 撃破
@@ -43,7 +49,7 @@ pub(super) enum MessageEffect {
 }
 
 impl MessageEffect {
-    pub(super) fn target(&self) -> GameUnit {
+    pub(crate) fn target(&self) -> GameUnit {
         match self {
             MessageEffect::Damage { unit, .. } | MessageEffect::Defeat { unit } => *unit,
         }
@@ -55,13 +61,13 @@ impl MessageEffect {
 /// `GameUnit`（住所）を渡して、名前や HP などを引く。
 /// 戦闘中に変わらない `master` と、変わる `state` に分けている。（分割借用のため）
 #[derive(Clone)]
-pub(super) struct World {
+pub(crate) struct World {
     pub(super) master: MasterData,
-    pub(super) state: BattleState,
+    pub(crate) state: BattleState,
 }
 
 impl World {
-    pub(super) fn new(
+    pub(crate) fn new(
         party_data: Vec<PartyData>,
         skill_list: Vec<Skill>,
         enemy_groups: Vec<EnemyGroup>,
@@ -81,7 +87,7 @@ impl World {
     }
 
     /// 名前を引く（味方は `master`、敵は `state` から）
-    pub(super) fn name(&self, unit: GameUnit) -> String {
+    pub(crate) fn name(&self, unit: GameUnit) -> String {
         match unit {
             GameUnit::Party { member_id } => self.master.party_data(member_id).name.clone(),
             GameUnit::Enemy { enemy_id } => self.state.enemy(enemy_id).display_name(),
@@ -128,22 +134,22 @@ impl MasterData {
 
 /// 戦闘中に変わるデータ
 #[derive(Clone)]
-pub(super) struct BattleState {
+pub(crate) struct BattleState {
     /// 戦闘中のパーティーメンバーの状態
-    pub(super) party_members: Vec<PartyMember>,
-    pub(super) enemy_groups: Vec<EnemyGroup>,
+    pub(crate) party_members: Vec<PartyMember>,
+    pub(crate) enemy_groups: Vec<EnemyGroup>,
 }
 
 impl BattleState {
-    pub(super) fn living_members(&self) -> impl Iterator<Item = &PartyMember> {
+    pub(crate) fn living_members(&self) -> impl Iterator<Item = &PartyMember> {
         self.party_members.iter().filter(|m| !m.is_dead)
     }
 
-    pub(super) fn has_critical_member(&self) -> bool {
+    pub(crate) fn has_critical_member(&self) -> bool {
         self.party_members.iter().any(|m| m.vitals.is_critical())
     }
 
-    pub(super) fn has_dead_member(&self) -> bool {
+    pub(crate) fn has_dead_member(&self) -> bool {
         self.party_members.iter().any(|m| m.is_dead)
     }
 
@@ -161,7 +167,7 @@ impl BattleState {
         }
     }
 
-    pub(super) fn hp(&self, unit: GameUnit) -> Pool {
+    pub(crate) fn hp(&self, unit: GameUnit) -> Pool {
         self.vitals(unit).hp
     }
 
@@ -173,7 +179,7 @@ impl BattleState {
     }
 
     /// 効果を適用する。存在しないユニットへの効果は無視する
-    pub(super) fn apply(&mut self, effect: MessageEffect) {
+    pub(crate) fn apply(&mut self, effect: MessageEffect) {
         match effect {
             MessageEffect::Damage { unit, amount } => {
                 if let Some(vitals) = self.vitals_mut(unit) {
@@ -222,7 +228,7 @@ impl BattleState {
     }
 
     /// 全グループの全個体
-    pub(super) fn enemies(&self) -> impl Iterator<Item = &Enemy> {
+    pub(crate) fn enemies(&self) -> impl Iterator<Item = &Enemy> {
         self.enemy_groups.iter().flat_map(|g| &g.enemies)
     }
 
@@ -241,9 +247,9 @@ impl BattleState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::enemies::{EnemyGroupId, EnemyType};
-    use crate::app::skill::create_skills;
-    use crate::app::weapon::LONG_SWORD;
+    use crate::game::enemies::{EnemyGroupId, EnemyType};
+    use crate::game::skill::create_skills;
+    use crate::game::weapon::LONG_SWORD;
 
     const MEMBER_ID: PartyMemberId = PartyMemberId(1);
     // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する

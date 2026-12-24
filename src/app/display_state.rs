@@ -1,5 +1,5 @@
-use crate::app::enemies::EnemyId;
-use crate::app::status::HpChangedReason;
+use crate::game::enemies::EnemyId;
+use crate::game::status::HpChangedReason;
 use ratatui::layout::Offset;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

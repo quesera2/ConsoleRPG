@@ -1,7 +1,6 @@
-use crate::app::rule::D6;
-use crate::app::skill::{AttackMethod, Check, DamageKind, Power};
-use crate::app::status::{Pool, Status, Vitals};
-use ratatui::text::Line;
+use crate::game::dice::D6;
+use crate::game::skill::{AttackMethod, Check, DamageKind, Power};
+use crate::game::status::{Pool, Status, Vitals};
 
 // 敵の見た目。各行の表示幅をそろえておく
 #[rustfmt::skip]
@@ -14,13 +13,26 @@ const SLIME_ART: &[&str] = &[
     r" `-.._______..-' ",
 ];
 
-pub(super) fn create_enemy_groups() -> Vec<EnemyGroup> {
+pub(crate) fn create_enemy_groups() -> Vec<EnemyGroup> {
     vec![EnemyGroup {
         id: EnemyGroupId(0),
         enemies: (0..3)
             .map(|n| Enemy::new(EnemyId(n), EnemyType::Slime, Some(n)))
             .collect(),
     }]
+}
+
+/// テスト用：スライム3体のグループを2つ（グループ ID 0・1、敵の ID は 0〜2 と 10〜12）
+#[cfg(test)]
+pub(crate) fn create_two_enemy_groups() -> Vec<EnemyGroup> {
+    (0..2)
+        .map(|g| EnemyGroup {
+            id: EnemyGroupId(g),
+            enemies: (0..3)
+                .map(|n| Enemy::new(EnemyId(g * 10 + n), EnemyType::Slime, Some(n)))
+                .collect(),
+        })
+        .collect()
 }
 
 // 種族ごとに共通のデータ
@@ -34,24 +46,8 @@ pub(super) struct EnemyData {
     pub(super) art: EnemyArt,
 }
 
-pub(super) struct EnemyArt {
-    pub(super) lines: &'static [&'static str],
-}
-
-impl EnemyArt {
-    pub(super) fn width(&self) -> u16 {
-        self.lines
-            .iter()
-            .copied()
-            .map(|line| Line::from(line).width())
-            .max()
-            .and_then(|max| u16::try_from(max).ok())
-            .expect("アートは１行以上あり、幅はu16に収まる")
-    }
-
-    pub(super) fn height(&self) -> u16 {
-        u16::try_from(self.lines.len()).expect("アートの高さはu16に収まる")
-    }
+pub(crate) struct EnemyArt {
+    pub(crate) lines: &'static [&'static str],
 }
 
 const SLIME: EnemyData = EnemyData {
@@ -93,39 +89,39 @@ impl EnemyType {
 
 // 個体ごとのデータ
 #[derive(Clone, Eq, PartialEq)]
-pub(super) struct Enemy {
+pub(crate) struct Enemy {
     /// 戦闘中の敵ごとに固有の ID（グループをまたいで重複しない、並び順とは無関係）
-    pub(super) id: EnemyId,
+    pub(crate) id: EnemyId,
     pub(super) enemy_type: EnemyType,
     // 同じ種族が複数いるときの識別番号（0ならＡ）。1体だけならNone
     pub(super) suffix: Option<u8>,
-    pub(super) vitals: Vitals,
+    pub(crate) vitals: Vitals,
     pub(super) status: Status,
     pub(super) is_dead: bool,
 }
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
-pub(super) struct EnemyId(pub(super) u8);
+pub(crate) struct EnemyId(pub(super) u8);
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
-pub(super) struct EnemyGroupId(pub(super) u8);
+pub(crate) struct EnemyGroupId(pub(super) u8);
 
 #[derive(Clone, Eq, PartialEq)]
-pub(super) struct EnemyGroup {
-    pub(super) id: EnemyGroupId,
+pub(crate) struct EnemyGroup {
+    pub(crate) id: EnemyGroupId,
     pub(super) enemies: Vec<Enemy>,
 }
 
 impl EnemyGroup {
-    pub(super) fn is_terminated(&self) -> bool {
+    pub(crate) fn is_terminated(&self) -> bool {
         self.enemies.iter().all(|e| e.is_dead)
     }
 
-    pub(super) fn living_enemy_count(&self) -> usize {
+    pub(crate) fn living_enemy_count(&self) -> usize {
         self.enemies.iter().filter(|e| !e.is_dead).count()
     }
 
-    pub(super) fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         self.enemies
             .first()
             .expect("敵グループは必ず1体以上の敵が登録されている")
@@ -164,7 +160,7 @@ impl Enemy {
         }
     }
 
-    pub(super) fn art(&self) -> &'static EnemyArt {
+    pub(crate) fn art(&self) -> &'static EnemyArt {
         &self.enemy_type.data().art
     }
 }

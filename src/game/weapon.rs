@@ -1,5 +1,5 @@
-use crate::app::rule::{D6, D8};
-use crate::app::skill::{AttackMethod, Check, DamageKind, Power};
+use crate::game::dice::{D6, D8};
+use crate::game::skill::{AttackMethod, Check, DamageKind, Power};
 
 // TODO: 暫定的に作成
 /// 武器（装備品）。攻撃手段のほか、将来は装備した人への効果や価格を持つ

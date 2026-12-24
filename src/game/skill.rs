@@ -1,7 +1,7 @@
-use crate::app::rule::{D6, Dice};
+use crate::game::dice::{D6, Dice};
 
 /// 通常攻撃のスキル ID
-pub(super) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
+pub(crate) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
 
 /// ファイアボルトのスキル ID
 pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
@@ -10,7 +10,7 @@ const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_TARGET_NAME: &str = "{target_name}";
 const FORMAT_SKILL_NAME: &str = "{skill_name}";
 
-pub(super) fn create_skills() -> Vec<Skill> {
+pub(crate) fn create_skills() -> Vec<Skill> {
     vec![
         Skill {
             id: NORMAL_ATTACK_SKILL_ID,
@@ -42,7 +42,7 @@ pub(super) fn create_skills() -> Vec<Skill> {
 }
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
-pub(super) struct SkillId(pub(super) u8);
+pub(crate) struct SkillId(pub(super) u8);
 
 /// アクションのターゲット種類
 #[derive(Copy, Clone, Debug)]
@@ -125,7 +125,7 @@ pub(super) enum DamageKind {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Skill {
+pub(crate) struct Skill {
     pub(super) id: SkillId,
     pub(super) name: String,
     pub(super) description: String,

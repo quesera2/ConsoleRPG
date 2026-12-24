@@ -1,7 +1,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Pool {
-    pub(super) current: u32,
-    pub(super) max: u32,
+pub(crate) struct Pool {
+    pub(crate) current: u32,
+    pub(crate) max: u32,
 }
 
 impl Pool {
@@ -27,9 +27,9 @@ impl Pool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Vitals {
-    pub(super) hp: Pool,
-    pub(super) mp: Pool,
+pub(crate) struct Vitals {
+    pub(crate) hp: Pool,
+    pub(crate) mp: Pool,
 }
 
 impl Vitals {
@@ -49,13 +49,13 @@ pub(super) struct Status {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum HpChangedReason {
+pub(crate) enum HpChangedReason {
     Heal,
     Damage,
 }
 
 impl HpChangedReason {
-    pub(super) fn between(previous: u32, after: u32) -> Option<HpChangedReason> {
+    pub(crate) fn between(previous: u32, after: u32) -> Option<HpChangedReason> {
         if after < previous {
             Some(HpChangedReason::Damage)
         } else if after > previous {

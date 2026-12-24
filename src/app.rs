@@ -1,34 +1,28 @@
-mod battle;
 mod display_state;
-mod enemies;
 mod input;
-mod party;
-mod rule;
-mod skill;
-mod status;
 mod timer;
 mod ui;
-mod weapon;
-mod world;
 
-use battle::{BattleResult, GameAction, Selection, check_battle_result, resolve_turn};
+use crate::game::battle::{
+    BattleEvent, BattleResult, GameAction, Selection, check_battle_result, resolve_turn,
+};
+use crate::game::enemies::{EnemyGroup, EnemyId, create_enemy_groups};
+use crate::game::party::{PartyMemberId, create_party_data};
+use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, create_skills};
+use crate::game::status::HpChangedReason;
+use crate::game::world::{GameUnit, MessageEffect, World};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
-use enemies::{EnemyGroup, EnemyId, create_enemy_groups};
 use input::{GameInput, Input, SystemInput};
-use party::{PartyMemberId, create_party_data};
 use rand::{
     SeedableRng,
     rngs::{StdRng, SysRng},
 };
 use ratatui::DefaultTerminal;
-use skill::{NORMAL_ATTACK_SKILL_ID, create_skills};
-use status::HpChangedReason;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::time::{Duration, Instant};
 use timer::BlinkTimer;
-use world::{GameUnit, MessageEffect, World};
 
 const TICK_RATE: u64 = 30;
 const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
@@ -473,22 +467,6 @@ impl App {
     }
 }
 
-enum BattleEvent {
-    /// 戦闘メッセージ
-    Message {
-        text: String,
-        effect: Option<MessageEffect>,
-    },
-    /// メッセージをクリア
-    PageBreak,
-}
-
-impl BattleEvent {
-    fn message(text: String, effect: Option<MessageEffect>) -> Self {
-        BattleEvent::Message { text, effect }
-    }
-}
-
 enum BattlePhase {
     /// パーティーコマンド選択
     PartyCommandSelect {
@@ -576,7 +554,7 @@ impl MemberCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::enemies::{EnemyGroupId, EnemyId};
+    use crate::game::enemies::create_two_enemy_groups;
 
     #[test]
     fn quit_sets_should_quit() {
@@ -703,14 +681,8 @@ mod tests {
     #[test]
     fn down_in_enemy_select_moves_cursor() {
         let mut app = member_command_app(enemy_select(0), vec![]);
-        // 初期の敵は1グループだけなので、カーソルを動かせるよう2グループ目を足す
-        let mut second_group = app.world.state.enemy_groups[0].clone();
-        second_group.id = EnemyGroupId(1);
-        // 敵の ID はグループをまたいで重複しないので、複製した敵には別の ID を振る
-        for (n, enemy) in (10..).zip(&mut second_group.enemies) {
-            enemy.id = EnemyId(n);
-        }
-        app.world.state.enemy_groups.push(second_group);
+        // 初期の敵は1グループだけなので、カーソルを動かせるよう2グループにする
+        app.world.state.enemy_groups = create_two_enemy_groups();
 
         app.handle_input(Some(Input::Game(GameInput::Down)));
         let (phase, _) = member_command_input(&app);
@@ -776,7 +748,8 @@ mod tests {
     #[test]
     fn dead_member_is_skipped_in_command_input() {
         let mut app = member_command_app(enemy_select(0), vec![]);
-        app.world.state.party_members[0].is_dead = true;
+        let first = member_id(&app, 0).into();
+        app.world.state.apply(MessageEffect::Defeat { unit: first });
         // 先頭が死んでいるので、2人目から入力する
         assert_eq!(app.current_input_member(), Some(member_id(&app, 1)));
 
@@ -801,15 +774,9 @@ mod tests {
     #[test]
     fn confirm_in_display_message_moves_to_win_result_when_all_enemies_defeated() {
         let mut app = all_messages_shown_app();
-        for enemy in app
-            .world
-            .state
-            .enemy_groups
-            .iter_mut()
-            .flat_map(|g| &mut g.enemies)
-        {
-            enemy.is_dead = true;
-        }
+        defeat_all(&mut app, |world| {
+            world.state.enemies().map(|e| e.id.into()).collect()
+        });
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
@@ -825,9 +792,9 @@ mod tests {
     #[test]
     fn confirm_in_display_message_moves_to_lose_result_when_all_members_defeated() {
         let mut app = all_messages_shown_app();
-        for member in &mut app.world.state.party_members {
-            member.is_dead = true;
-        }
+        defeat_all(&mut app, |world| {
+            world.state.living_members().map(|m| m.id.into()).collect()
+        });
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
@@ -1059,30 +1026,43 @@ mod tests {
                 BattleEvent::Message {
                     text: "スライムＡに5のダメージを与えた！".to_string(),
                     effect: Some(MessageEffect::Damage {
-                        unit: EnemyId(0).into(),
+                        unit: first_enemy(),
                         amount: 5,
                     }),
                 },
             ],
             vec![],
         );
-        let full_hp = app.world.state.enemy_groups[0].enemies[0].vitals.hp.current;
+        let full_hp = app.world.state.hp(first_enemy()).current;
 
         // 1行目が出た時点では、まだ HP は変わらない
         let first_shown_at = base + INITIAL_MESSAGE_INTERVAL + ONE_MS;
         app.update(first_shown_at);
         assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
-        assert_eq!(
-            app.world.state.enemy_groups[0].enemies[0].vitals.hp.current,
-            full_hp
-        );
+        assert_eq!(app.world.state.hp(first_enemy()).current, full_hp);
 
         // ダメージの行が出た瞬間に HP が減る
         app.update(first_shown_at + MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0.len(), 2);
-        assert_eq!(
-            app.world.state.enemy_groups[0].enemies[0].vitals.hp.current,
-            full_hp - 5
-        );
+        assert_eq!(app.world.state.hp(first_enemy()).current, full_hp - 5);
+    }
+
+    /// 先頭の敵（`App::default` と同じデータの1体目）
+    fn first_enemy() -> GameUnit {
+        App::default()
+            .world
+            .state
+            .enemies()
+            .next()
+            .expect("敵は1体以上いる")
+            .id
+            .into()
+    }
+
+    /// `units` が返す全員を、撃破のエフェクトで倒れた状態にする
+    fn defeat_all(app: &mut App, units: impl Fn(&World) -> Vec<GameUnit>) {
+        for unit in units(&app.world) {
+            app.world.state.apply(MessageEffect::Defeat { unit });
+        }
     }
 }

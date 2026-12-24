@@ -1,16 +1,16 @@
+mod rule;
 mod turn_resolver;
 
-use crate::app::BattleEvent;
-use crate::app::enemies::EnemyGroupId;
-use crate::app::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
-use crate::app::world::{GameUnit, World};
+use crate::game::enemies::EnemyGroupId;
+use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
+use crate::game::world::{GameUnit, MessageEffect, World};
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
 use turn_resolver::TurnResolver;
 
 /// 選択した対象を示す
 #[derive(Copy, Clone)]
-pub(super) enum Selection {
+pub(crate) enum Selection {
     /// 味方グループ（味方全体は１グループとして扱う）
     PartyGroup,
     /// 敵グループ
@@ -19,13 +19,13 @@ pub(super) enum Selection {
 
 /// 誰がどういう行動をしたかを表す
 #[derive(Copy, Clone)]
-pub(super) struct GameAction {
-    pub(super) actor: GameUnit,
-    pub(super) skill_id: SkillId,
-    pub(super) selection: Selection,
+pub(crate) struct GameAction {
+    pub(crate) actor: GameUnit,
+    pub(crate) skill_id: SkillId,
+    pub(crate) selection: Selection,
 }
 
-pub(super) fn resolve_turn(
+pub(crate) fn resolve_turn(
     world: &World,
     party_game_actions: &[GameAction],
     rng: &mut StdRng,
@@ -72,13 +72,30 @@ pub(super) fn resolve_turn(
     resolver.battle_event_queue
 }
 
-pub(super) enum BattleResult {
+/// 戦闘の解決で積まれ、App が1つずつ表示するイベント
+pub(crate) enum BattleEvent {
+    /// 戦闘メッセージ
+    Message {
+        text: String,
+        effect: Option<MessageEffect>,
+    },
+    /// メッセージをクリア
+    PageBreak,
+}
+
+impl BattleEvent {
+    fn message(text: String, effect: Option<MessageEffect>) -> Self {
+        BattleEvent::Message { text, effect }
+    }
+}
+
+pub(crate) enum BattleResult {
     Win,
     Lose,
 }
 
 /// 戦闘結果を表す、戦闘継続中は None
-pub(super) fn check_battle_result(world: &World) -> Option<BattleResult> {
+pub(crate) fn check_battle_result(world: &World) -> Option<BattleResult> {
     if world.state.party_members.iter().all(|m| m.is_dead) {
         Some(BattleResult::Lose)
     } else if world.state.enemies().all(|e| e.is_dead) {
@@ -91,10 +108,10 @@ pub(super) fn check_battle_result(world: &World) -> Option<BattleResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::enemies::create_enemy_groups;
-    use crate::app::party::{PartyMemberId, create_party_data};
-    use crate::app::skill::{FIRE_BOLT_SKILL_ID, create_skills};
-    use crate::app::world::MessageEffect;
+    use crate::game::enemies::create_enemy_groups;
+    use crate::game::party::{PartyMemberId, create_party_data};
+    use crate::game::skill::{FIRE_BOLT_SKILL_ID, create_skills};
+    use crate::game::world::MessageEffect;
     use rand::SeedableRng;
 
     /// ゆうしゃ（ID 1、INT 8）とけんじゃ（ID 2、INT 17）、スライム3体（グループ 0、WIS 2）

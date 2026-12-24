@@ -1,7 +1,7 @@
-use crate::app::status::{Pool, Status, Vitals};
-use crate::app::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
+use crate::game::status::{Pool, Status, Vitals};
+use crate::game::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
 
-pub(super) fn create_party_data() -> Vec<PartyData> {
+pub(crate) fn create_party_data() -> Vec<PartyData> {
     vec![
         PartyData {
             id: PartyMemberId(1),
@@ -42,7 +42,7 @@ pub(super) fn create_party_data() -> Vec<PartyData> {
 
 /// フィールド（実装しない）のプレイヤーの状態
 #[derive(Clone, Eq, PartialEq)]
-pub(super) struct PartyData {
+pub(crate) struct PartyData {
     pub(super) id: PartyMemberId,
     pub(super) name: String,
     pub(super) vitals: Vitals,
@@ -52,13 +52,13 @@ pub(super) struct PartyData {
 }
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
-pub(super) struct PartyMemberId(pub(super) u8);
+pub(crate) struct PartyMemberId(pub(super) u8);
 
 /// 戦闘中メンバーの状態
 #[derive(Clone, Eq, PartialEq)]
-pub(super) struct PartyMember {
-    pub(super) id: PartyMemberId,
-    pub(super) vitals: Vitals,
+pub(crate) struct PartyMember {
+    pub(crate) id: PartyMemberId,
+    pub(crate) vitals: Vitals,
     pub(super) status: Status,
     pub(super) is_dead: bool,
 }

@@ -1,8 +1,8 @@
-use crate::app::battle::BattleResult;
 use crate::app::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
-use crate::app::enemies::{EnemyGroup, EnemyId};
-use crate::app::world::World;
 use crate::app::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
+use crate::game::battle::BattleResult;
+use crate::game::enemies::{EnemyArt, EnemyGroup, EnemyId};
+use crate::game::world::World;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect, Spacing};
 use ratatui::style::{Color, Style};
@@ -217,7 +217,7 @@ fn render_enemies(
     let height = world
         .state
         .enemies()
-        .map(|e| e.art().height())
+        .map(|e| art_height(e.art()))
         .max()
         .unwrap_or(0)
         + 2;
@@ -229,7 +229,7 @@ fn render_enemies(
         world
             .state
             .enemies()
-            .map(|e| Constraint::Length(e.art().width())),
+            .map(|e| Constraint::Length(art_width(e.art()))),
     )
     .flex(Flex::Center)
     .spacing(4)
@@ -259,12 +259,28 @@ fn render_enemies(
         // 背の低い敵も足元が揃うように、アートを下端に寄せる
         if enemy_display_state.is_art_visible(now) {
             let art = enemy.art();
-            let [art_area] = Layout::vertical([Constraint::Length(art.height())])
+            let [art_area] = Layout::vertical([Constraint::Length(art_height(art))])
                 .flex(Flex::End)
                 .areas(body_area);
             Paragraph::new(art.lines).render(art_area, buf);
         }
     }
+}
+
+/// 敵のアートの表示幅（一番長い行の幅）
+fn art_width(art: &EnemyArt) -> u16 {
+    art.lines
+        .iter()
+        .copied()
+        .map(|line| Line::from(line).width())
+        .max()
+        .and_then(|max| u16::try_from(max).ok())
+        .expect("アートは１行以上あり、幅はu16に収まる")
+}
+
+/// 敵のアートの高さ（行数）
+fn art_height(art: &EnemyArt) -> u16 {
+    u16::try_from(art.lines.len()).expect("アートの高さはu16に収まる")
 }
 
 /// パーティーコマンド（たたかう・にげる）の枠を、下部の領域の左端に描く

@@ -1,5 +1,7 @@
-use crate::app::skill::{Check, Power};
-use crate::app::status::Status;
+use crate::game::dice::{D6, D20};
+use crate::game::skill::{Check, Power};
+use crate::game::status::Status;
+use crate::game::world::Side;
 use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
 use std::cmp::Ordering;
 use std::iter::successors;
@@ -9,35 +11,6 @@ const CRITICAL: i32 = 12;
 
 /// 敵から狙われる係数、1, 0.6^2, 0.6^2...と減衰する
 const TARGET_RATIO: f64 = 0.6;
-
-pub(super) const D6: Dice = Dice(6);
-
-pub(super) const D8: Dice = Dice(8);
-
-pub(super) const D20: Dice = Dice(20);
-
-/// ダイスを表す構造体、面数をタプルで持つ
-#[derive(Clone, Copy, Eq, PartialEq, Debug)]
-pub(super) struct Dice(i32);
-
-impl Dice {
-    /// ダイスを一度だけ回す
-    fn roll<T: Rng>(self, rng: &mut T) -> i32 {
-        self.roll_times(rng, 1)
-    }
-
-    /// ダイスを `count` 回回す
-    fn roll_times<T: Rng>(self, rng: &mut T, count: u32) -> i32 {
-        (0..count).map(|_| rng.random_range(1..=self.0)).sum()
-    }
-}
-
-/// 陣営（敵または味方）
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum Side {
-    Party,
-    Enemy,
-}
 
 /// イニシアチブ判定の結果
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -296,15 +269,17 @@ fn spell_damage(roll: i32, flat_damage: i32, casting_result: CastingRollResult) 
 
 #[cfg(test)]
 mod tests {
-    use crate::app::rule;
-    use crate::app::skill::{Check, Power};
-    use crate::app::status::Status;
+    use crate::game::battle::rule;
+    use crate::game::dice::D6;
+    use crate::game::skill::{Check, Power};
+    use crate::game::status::Status;
+    use crate::game::world::Side;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, CastingRollResult, D6, D20, DamageReduction,
-        Dodge, HitBonus, InitiativeRoll, Side, SpellResistance, SpellcastingBonus, attack,
-        attack_roll, casting_roll, damage, initiative, spell_damage,
+        AttackBonus, AttackResult, AttackRollResult, CastingRollResult, DamageReduction, Dodge,
+        HitBonus, InitiativeRoll, SpellResistance, SpellcastingBonus, attack, attack_roll,
+        casting_roll, damage, initiative, spell_damage,
     };
     use std::cmp::Ordering;
 
@@ -507,16 +482,6 @@ mod tests {
             assert!((2..=12).contains(&power.roll(&mut rng)));
             // クリティカルはダイスの個数が2倍（4d6）
             assert!((4..=24).contains(&power.roll_critical(&mut rng)));
-        }
-    }
-
-    #[test]
-    fn dice_roll_stays_within_range() {
-        let mut rng = StdRng::seed_from_u64(0);
-        for _ in 0..1000 {
-            assert!((1..=6).contains(&D6.roll_times(&mut rng, 1)));
-            assert!((2..=12).contains(&D6.roll_times(&mut rng, 2)));
-            assert!((1..=20).contains(&D20.roll_times(&mut rng, 1)));
         }
     }
 

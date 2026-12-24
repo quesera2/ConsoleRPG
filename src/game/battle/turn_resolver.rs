@@ -1,11 +1,10 @@
-use crate::app::BattleEvent;
-use crate::app::battle::{GameAction, Selection, check_battle_result};
-use crate::app::enemies::{EnemyGroupId, EnemyId};
-use crate::app::party::{PartyMember, PartyMemberId};
-use crate::app::rule::{AttackResult, Side, attack, choose_target, initiative};
-use crate::app::skill::{Check, Effect, Power, SkillId};
-use crate::app::status::Status;
-use crate::app::world::{GameUnit, MessageEffect, World};
+use crate::game::battle::rule::{AttackResult, attack, choose_target, initiative};
+use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_result};
+use crate::game::enemies::{EnemyGroupId, EnemyId};
+use crate::game::party::{PartyMember, PartyMemberId};
+use crate::game::skill::{Check, Effect, Power, SkillId};
+use crate::game::status::Status;
+use crate::game::world::{GameUnit, MessageEffect, Side, World};
 use rand::rngs::StdRng;
 use std::collections::VecDeque;
 
