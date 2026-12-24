@@ -155,35 +155,15 @@ impl<'a> TurnResolver<'a> {
             self.rng,
         );
         match attack_result {
-            AttackResult::Miss => {
-                let message = match defender_unit {
-                    GameUnit::Party { .. } => {
-                        format!("{defender_name}はすばやくみをかわした！")
-                    }
-                    GameUnit::Enemy { .. } => {
-                        format!("ミス！　{defender_name}はダメージをうけない！")
-                    }
-                };
-                self.push_message_event(message, None);
+            AttackResult::Miss => self.push_miss_message(defender_unit),
+            AttackResult::Hit { damage } => self.push_damage_message(defender_unit, damage),
+            AttackResult::CriticalHit { damage } => {
+                self.push_message_event("クリティカルヒット！".to_string(), None);
+                self.push_damage_message(defender_unit, damage);
             }
-            AttackResult::Hit { damage } | AttackResult::CriticalHit { damage } => {
-                if matches!(attack_result, AttackResult::CriticalHit { .. }) {
-                    self.push_message_event("クリティカルヒット！".to_string(), None);
-                }
-                let damage_effect = MessageEffect::Damage {
-                    unit: defender_unit,
-                    amount: damage,
-                };
-                let message = match defender_unit {
-                    GameUnit::Party { .. } => {
-                        format!("{defender_name}は{damage}ポイントのダメージをうけた！")
-                    }
-
-                    GameUnit::Enemy { .. } => {
-                        format!("{defender_name}に{damage}ポイントのダメージをあたえた！")
-                    }
-                };
-                self.push_message_event(message, Some(damage_effect));
+            AttackResult::Resist { damage } => {
+                self.push_message_event(format!("{defender_name}はていこうした！"), None);
+                self.push_damage_message(defender_unit, damage);
             }
         }
 
@@ -197,6 +177,32 @@ impl<'a> TurnResolver<'a> {
                 GameUnit::Enemy { .. } => format!("{defender_name}をやっつけた。"),
             };
             self.push_message_event(message, Some(defeat_effect));
+        }
+    }
+
+    fn push_miss_message(&mut self, defender_unit: GameUnit) {
+        let name = self.world.name(defender_unit);
+        let message = match defender_unit {
+            GameUnit::Party { .. } => format!("{name}はすばやくみをかわした！"),
+            GameUnit::Enemy { .. } => format!("ミス！　{name}はダメージをうけない！"),
+        };
+        self.push_message_event(message, None);
+    }
+
+    fn push_damage_message(&mut self, defender_unit: GameUnit, damage: u32) {
+        let name = self.world.name(defender_unit);
+        if damage == 0 {
+            self.push_message_event(format!("{name}はダメージをうけなかった！"), None);
+        } else {
+            let damage_effect = MessageEffect::Damage {
+                unit: defender_unit,
+                amount: damage,
+            };
+            let message = match defender_unit {
+                GameUnit::Party { .. } => format!("{name}は{damage}ポイントのダメージをうけた！"),
+                GameUnit::Enemy { .. } => format!("{name}に{damage}ポイントのダメージをあたえた！"),
+            };
+            self.push_message_event(message, Some(damage_effect));
         }
     }
 

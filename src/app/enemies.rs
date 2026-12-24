@@ -64,7 +64,7 @@ const SLIME: EnemyData = EnemyData {
         vitality: 11,
         intelligence: 2,
         dexterity: 6,
-        charisma: 2,
+        wisdom: 2,
     },
     attack_method: AttackMethod {
         check: Check::AttackRoll,

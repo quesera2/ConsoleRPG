@@ -45,7 +45,7 @@ pub(super) struct Status {
     pub(super) vitality: i32,
     pub(super) intelligence: i32,
     pub(super) dexterity: i32,
-    pub(super) charisma: i32,
+    pub(super) wisdom: i32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

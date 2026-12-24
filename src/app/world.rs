@@ -236,7 +236,7 @@ mod tests {
                 vitality: 12,
                 intelligence: 8,
                 dexterity: 14,
-                charisma: 9,
+                wisdom: 9,
             },
             weapon: LONG_SWORD,
         };

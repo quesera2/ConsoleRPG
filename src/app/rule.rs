@@ -4,11 +4,6 @@ use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
 use std::cmp::Ordering;
 use std::iter::successors;
 
-// ルールメモ：
-// 行動順：AGI の修正値 ＋ 1d20 で判定、同着の場合は AGI の修正値が高い方を、それでも同着の場合は味方を優先
-// 命中：2d6 ＋ DEX の修正値 ≧ 4 ＋ AGI の修正値（1ゾロは外れ、6ゾロはクリティカル）
-// ダメージ ＝ ダメージの出目 ＋ STR の修正値、VIT の修正値 /2 で軽減（最低0）、ダメージは最低 1 発生
-
 const FUMBLE: i32 = 2;
 const CRITICAL: i32 = 12;
 
@@ -111,6 +106,7 @@ pub(super) fn choose_target<T: Rng>(member_count: usize, rng: &mut T) -> usize {
 
 pub(super) enum AttackResult {
     Miss,
+    Resist { damage: u32 },
     Hit { damage: u32 },
     CriticalHit { damage: u32 },
 }
@@ -123,26 +119,49 @@ pub(super) fn attack<T: Rng>(
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
+    match check {
+        Check::AttackRoll => weapon_attack(attacker_status, defender_status, power, rng),
+        Check::SavingThrow => spell_attack(attacker_status, defender_status, power, rng),
+    }
+}
+
+fn weapon_attack<T: Rng>(
+    attacker_status: Status,
+    defender_status: Status,
+    power: Power,
+    rng: &mut T,
+) -> AttackResult {
     let hit_bonus = attacker_status.hit_bonus();
     let dodge = defender_status.dodge();
     let attack_bonus = attacker_status.attack_bonus();
     let damage_reduction = defender_status.damage_reduction();
+    let damage_result = |roll| damage(roll, attack_bonus, damage_reduction, power.flat);
+    // 攻撃判定
+    match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
+        AttackRollResult::Miss => AttackResult::Miss,
+        AttackRollResult::Hit => AttackResult::Hit {
+            damage: damage_result(power.roll(rng)),
+        },
+        AttackRollResult::CriticalHit => AttackResult::CriticalHit {
+            damage: damage_result(power.roll_critical(rng)),
+        },
+    }
+}
 
-    match check {
-        Check::AttackRoll => {
-            let damage_result = |roll| damage(roll, attack_bonus, damage_reduction, power.flat);
-            // 攻撃判定
-            match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
-                AttackRollResult::Miss => AttackResult::Miss,
-                AttackRollResult::Hit => AttackResult::Hit {
-                    damage: damage_result(power.roll(rng)),
-                },
-                AttackRollResult::CriticalHit => AttackResult::CriticalHit {
-                    damage: damage_result(power.roll_critical(rng)),
-                },
-            }
-        }
-        Check::SavingThrow => todo!("耐性チェックする攻撃は未実装"),
+fn spell_attack<T: Rng>(
+    attacker_status: Status,
+    defender_status: Status,
+    power: Power,
+    rng: &mut T,
+) -> AttackResult {
+    let spellcasting_bonus = attacker_status.spellcasting_bonus();
+    let spell_resistance = defender_status.spell_resistance();
+    // 抵抗判定
+    let casting_result = casting_roll(D6.roll_times(rng, 2), spellcasting_bonus, spell_resistance);
+    let damage = spell_damage(power.roll(rng), power.flat, casting_result);
+    match casting_result {
+        CastingRollResult::Resist => AttackResult::Resist { damage },
+        CastingRollResult::Hit => AttackResult::Hit { damage },
     }
 }
 
@@ -164,6 +183,12 @@ struct Dodge(i32);
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct HitBonus(i32);
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+struct SpellResistance(i32);
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+struct SpellcastingBonus(i32);
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct AttackBonus(i32);
@@ -191,6 +216,14 @@ impl Status {
 
     fn damage_reduction(&self) -> DamageReduction {
         DamageReduction(Self::modifier(self.vitality).div_euclid(2).max(0))
+    }
+
+    fn spellcasting_bonus(&self) -> SpellcastingBonus {
+        SpellcastingBonus(Self::modifier(self.intelligence))
+    }
+
+    fn spell_resistance(&self) -> SpellResistance {
+        SpellResistance(6 + Self::modifier(self.wisdom))
     }
 
     /// 修正値を算出
@@ -231,6 +264,36 @@ fn damage(
         .unsigned_abs()
 }
 
+/// 魔法行使判定の結果
+#[derive(Copy, Clone, PartialEq, Debug)]
+enum CastingRollResult {
+    Resist,
+    Hit,
+}
+
+/// 魔法行使 ロール、`roll` は 2d6 の出目の合計
+fn casting_roll(
+    roll: i32,
+    spellcasting_bonus: SpellcastingBonus,
+    spell_resistance: SpellResistance,
+) -> CastingRollResult {
+    if roll + spellcasting_bonus.0 >= spell_resistance.0 {
+        CastingRollResult::Hit
+    } else {
+        CastingRollResult::Resist
+    }
+}
+
+fn spell_damage(roll: i32, flat_damage: i32, casting_result: CastingRollResult) -> u32 {
+    let base_damage = roll + flat_damage;
+    match casting_result {
+        CastingRollResult::Hit => base_damage,
+        CastingRollResult::Resist => base_damage / 2,
+    }
+    .max(0)
+    .unsigned_abs()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::rule;
@@ -239,8 +302,9 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, D6, D20, DamageReduction, Dodge, HitBonus,
-        InitiativeRoll, Side, attack, attack_roll, damage, initiative,
+        AttackBonus, AttackResult, AttackRollResult, CastingRollResult, D6, D20, DamageReduction,
+        Dodge, HitBonus, InitiativeRoll, Side, SpellResistance, SpellcastingBonus, attack,
+        attack_roll, casting_roll, damage, initiative, spell_damage,
     };
     use std::cmp::Ordering;
 
@@ -252,7 +316,7 @@ mod tests {
             vitality,
             intelligence: 10,
             dexterity,
-            charisma: 10,
+            wisdom: 10,
         }
     }
 
@@ -465,6 +529,7 @@ mod tests {
                 AttackResult::Miss => {}
                 AttackResult::Hit { damage } => assert!((4..=9).contains(&damage)),
                 AttackResult::CriticalHit { damage } => assert!((5..=15).contains(&damage)),
+                AttackResult::Resist { .. } => panic!("命中判定では抵抗の結果にならない"),
             }
         }
     }
@@ -483,6 +548,7 @@ mod tests {
                 AttackResult::Miss => {}
                 AttackResult::Hit { damage } => assert!((7..=17).contains(&damage)),
                 AttackResult::CriticalHit { damage } => assert!((9..=29).contains(&damage)),
+                AttackResult::Resist { .. } => panic!("命中判定では抵抗の結果にならない"),
             }
         }
     }
@@ -505,6 +571,189 @@ mod tests {
                 .iter()
                 .any(|r| matches!(r, AttackResult::CriticalHit { .. }))
         );
+    }
+
+    // --- 抵抗判定（呪文） ---
+
+    /// INT と WIS だけを指定したステータス（ほかは平均の 10）
+    fn mind(intelligence: i32, wisdom: i32) -> Status {
+        Status {
+            intelligence,
+            wisdom,
+            ..status(10, 10, 10, 10)
+        }
+    }
+
+    /// 呪文相当の威力（2d6、固定値なし）
+    fn power_2d6() -> Power {
+        Power {
+            flat: 0,
+            dice: D6,
+            count: 2,
+        }
+    }
+
+    #[test]
+    fn spellcasting_bonus_is_intelligence_modifier() {
+        // INT 17 → +3（けんじゃ相当）
+        assert_eq!(mind(17, 10).spellcasting_bonus(), SpellcastingBonus(3));
+        // INT 2 → -4（スライム相当）
+        assert_eq!(mind(2, 10).spellcasting_bonus(), SpellcastingBonus(-4));
+    }
+
+    #[test]
+    fn spell_resistance_adds_wisdom_modifier_to_six() {
+        // 6 + 0（WIS 10）
+        assert_eq!(mind(10, 10).spell_resistance(), SpellResistance(6));
+        // 6 - 1（WIS 9、ゆうしゃ・けんじゃ相当）
+        assert_eq!(mind(10, 9).spell_resistance(), SpellResistance(5));
+        // 6 - 4（WIS 2、スライム相当）
+        assert_eq!(mind(10, 2).spell_resistance(), SpellResistance(2));
+    }
+
+    #[test]
+    fn casting_total_equal_to_resistance_hits() {
+        // 5 + 1 = 6 は抵抗値 6 ちょうど
+        assert_eq!(
+            casting_roll(5, SpellcastingBonus(1), SpellResistance(6)),
+            CastingRollResult::Hit
+        );
+    }
+
+    #[test]
+    fn casting_total_one_below_resistance_is_resisted() {
+        // 5 + 0 = 5 は抵抗値 6 に1足りない
+        assert_eq!(
+            casting_roll(5, SpellcastingBonus(0), SpellResistance(6)),
+            CastingRollResult::Resist
+        );
+    }
+
+    #[test]
+    fn casting_negative_bonus_lowers_total() {
+        // 7 - 2 = 5 は抵抗値 6 に届かない。修正値を足さずに比べると効いてしまう
+        assert_eq!(
+            casting_roll(7, SpellcastingBonus(-2), SpellResistance(6)),
+            CastingRollResult::Resist
+        );
+    }
+
+    #[test]
+    fn casting_roll_has_no_fumble() {
+        // 2 + 10 = 12 ≧ 6。命中判定と違い、1ゾロでも外れにならない
+        assert_eq!(
+            casting_roll(2, SpellcastingBonus(10), SpellResistance(6)),
+            CastingRollResult::Hit
+        );
+    }
+
+    #[test]
+    fn casting_roll_has_no_critical() {
+        // 12 + 0 = 12 < 20。命中判定と違い、6ゾロでも必ず効くわけではない
+        assert_eq!(
+            casting_roll(12, SpellcastingBonus(0), SpellResistance(20)),
+            CastingRollResult::Resist
+        );
+    }
+
+    #[test]
+    fn spell_damage_is_roll_plus_flat_when_hit() {
+        assert_eq!(spell_damage(7, 2, CastingRollResult::Hit), 9);
+    }
+
+    #[test]
+    fn spell_damage_is_halved_when_resisted() {
+        assert_eq!(spell_damage(8, 0, CastingRollResult::Resist), 4);
+    }
+
+    #[test]
+    fn spell_damage_rounds_down_when_resisted() {
+        // 7 / 2 = 3.5 → 3
+        assert_eq!(spell_damage(7, 0, CastingRollResult::Resist), 3);
+    }
+
+    #[test]
+    fn spell_damage_halves_after_adding_flat() {
+        // (3 + 2) / 2 = 2.5 → 2。先に半分にすると 1 + 2 = 3 になってしまう
+        assert_eq!(spell_damage(3, 2, CastingRollResult::Resist), 2);
+    }
+
+    #[test]
+    fn spell_damage_can_be_zero_when_resisted() {
+        // 1 / 2 = 0.5 → 0。物理と違い、最低 1 にはしない
+        assert_eq!(spell_damage(1, 0, CastingRollResult::Resist), 0);
+    }
+
+    #[test]
+    fn spell_damage_is_not_negative() {
+        // 負の固定値で合計が負になっても 0 にする（u32 への変換で巨大な値にならない）
+        assert_eq!(spell_damage(2, -5, CastingRollResult::Hit), 0);
+        assert_eq!(spell_damage(2, -5, CastingRollResult::Resist), 0);
+    }
+
+    #[test]
+    fn spell_attack_damage_stays_within_range() {
+        // 2d6：効けば 2〜12、抵抗されれば半分の 1〜6。VIT による軽減はかからない
+        let caster = mind(10, 10);
+        let target = Status {
+            vitality: 18,
+            ..mind(10, 10)
+        };
+        let mut rng = StdRng::seed_from_u64(0);
+        for _ in 0..1000 {
+            match attack(caster, target, Check::SavingThrow, power_2d6(), &mut rng) {
+                AttackResult::Hit { damage } => assert!((2..=12).contains(&damage)),
+                AttackResult::Resist { damage } => assert!((1..=6).contains(&damage)),
+                AttackResult::Miss | AttackResult::CriticalHit { .. } => {
+                    panic!("抵抗判定では外れやクリティカルにならない")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spell_attack_produces_both_results() {
+        // 2d6 + 0 ≧ 6 は約72%なので、効く場合も抵抗される場合も出る
+        let mut rng = StdRng::seed_from_u64(0);
+        let results: Vec<AttackResult> = (0..1000)
+            .map(|_| {
+                attack(
+                    mind(10, 10),
+                    mind(10, 10),
+                    Check::SavingThrow,
+                    power_2d6(),
+                    &mut rng,
+                )
+            })
+            .collect();
+        assert!(
+            results
+                .iter()
+                .any(|r| matches!(r, AttackResult::Hit { .. }))
+        );
+        assert!(
+            results
+                .iter()
+                .any(|r| matches!(r, AttackResult::Resist { .. }))
+        );
+    }
+
+    #[test]
+    fn spell_attack_always_hits_when_resistance_is_too_low() {
+        // けんじゃ（INT 17 → +3）からスライム（WIS 2 → 抵抗値 2）へ：最低でも 2 + 3 = 5 ≧ 2
+        let mut rng = StdRng::seed_from_u64(0);
+        for _ in 0..1000 {
+            assert!(matches!(
+                attack(
+                    mind(17, 10),
+                    mind(10, 2),
+                    Check::SavingThrow,
+                    power_2d6(),
+                    &mut rng
+                ),
+                AttackResult::Hit { .. }
+            ));
+        }
     }
 
     // --- イニシアチブ ---
