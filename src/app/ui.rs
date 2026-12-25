@@ -1,5 +1,5 @@
 use crate::app::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
-use crate::app::{App, BattlePhase, CommandSelect, MemberCommand, PartyCommand};
+use crate::app::{App, BattlePhase, CommandSelect, MemberCommand, PartyCommand, SPELL_COLUMNS};
 use crate::game::battle::BattleResult;
 use crate::game::enemies::{EnemyArt, EnemyGroup, EnemyId};
 use crate::game::skill::{Cost, Skill};
@@ -453,22 +453,25 @@ const SPELL_WINDOW_INSET: u16 = 4;
 const SPELL_DETAIL_WIDTH: u16 = 14;
 /// 消費MPと現在MPを、それぞれ全角何文字の幅で右寄せするか
 const MP_DIGITS: usize = 3;
+/// 呪文一覧の列と列の間の余白
+const SPELL_COLUMN_SPACING: u16 = 2;
 
 /// 呪文の一覧と、カーソル位置の呪文の説明・消費MPを、下部の領域の左右から少し内側に寄せて、
 /// コマンドの枠の上に重ねて描く
 ///
+/// 呪文は `SPELL_COLUMNS` 列で横に並べる（左上 → 右上 → 左の2段目 …）。
 /// 下端を下部の領域にそろえ、収まらない分は上（戦闘エリア）にはみ出す。
 /// 次のウィンドウ（対象の選択）は呪文名の右隣から重ねて描けるよう、左端から呪文名の右端までの幅を返す
 ///
 /// ```text
-/// ┌───┌───────────────────────────┬──────────────┐
-/// │ け│▶ファイアボルト              │てきひとりに  │
-/// ├───│  ほのお                   │ひのやをとばす│
-/// │  こ│                           │              │
-/// │▶じ│                           │              │
-/// │  ぼ│                           ├──────────────┤
-/// │  ど│                           │　　３／　２２│
-/// └───└───────────────────────────┴──────────────┘
+/// ┌───┌──────────────────────────────────────┬──────────────┐
+/// │ け│▶ファイアボルト    サンダーウェイブ     │てきひとりに  │
+/// ├───│                                      │ひのやをとばす│
+/// │  こ│                                      │              │
+/// │▶じ│                                      │              │
+/// │  ぼ│                                      ├──────────────┤
+/// │  ど│                                      │　　４／　２２│
+/// └───└──────────────────────────────────────┴──────────────┘
 /// ```
 fn render_spell_list(
     spells: &[SkillEntry],
@@ -526,9 +529,29 @@ fn render_spell_list(
 
     // 重なった枠線を ┬ ├ ┤ ┴ につなげる
     let block = Block::bordered().merge_borders(MergeStrategy::Exact);
+    let list_inner = block.inner(list_area);
+    block.clone().render(list_area, buf);
+
+    // 1列の幅は「▶ の2桁 + 一番長い呪文名」に、列の間の余白を足したもの
+    let column_width = names_width + SPELL_COLUMN_SPACING;
+    let cell_area = |index: usize| {
+        let row = u16::try_from(index / SPELL_COLUMNS).expect("呪文の行数は u16 に収まる");
+        let column = u16::try_from(index % SPELL_COLUMNS).expect("列の数は u16 に収まる");
+        Rect {
+            x: list_inner.x + column * column_width,
+            y: list_inner.y + row,
+            width: column_width,
+            height: 1,
+        }
+        .intersection(list_inner)
+    };
+    for (index, line) in lines.into_iter().enumerate() {
+        line.render(cell_area(index), buf);
+    }
     // 呪文を覚えていないときは空の枠だけを出し、選べるものがないので ▶ も出さない
-    let cursor_position = cursor_position.filter(|_| !spells.is_empty());
-    render_command_list(block.clone(), lines, cursor_position, list_area, buf);
+    if let Some(cursor_position) = cursor_position.filter(|_| !spells.is_empty()) {
+        Line::from("▶").render(cell_area(cursor_position), buf);
+    }
 
     let description_inner = block.inner(description_area);
     block.clone().render(description_area, buf);
@@ -553,8 +576,10 @@ fn render_spell_list(
         .render(mp_inner, buf);
     }
 
-    // 左の枠線1列 + 呪文名
-    x - area.x + 1 + names_width
+    // 左の枠線1列 + 呪文名を並べた列（呪文が1つなら1列ぶん）
+    let used_columns =
+        u16::try_from(spells.len().clamp(1, SPELL_COLUMNS)).expect("列の数は u16 に収まる");
+    x - area.x + 1 + column_width * used_columns - SPELL_COLUMN_SPACING
 }
 
 /// 枠を重ねて描く前に、枠のすぐ左の列にある全角文字を消す

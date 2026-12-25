@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 use timer::BlinkTimer;
 
 const TICK_RATE: u64 = 30;
+
+/// 呪文一覧を何列で並べるか（入力と描画の両方で使う）
+const SPELL_COLUMNS: usize = 2;
 const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
 
 const INITIAL_MESSAGE_INTERVAL: Duration = Duration::from_millis(200);
@@ -379,10 +382,30 @@ impl MemberCommandInput {
         input: GameInput,
     ) -> Option<BattlePhase> {
         let mut new_cursor_position = cursor_position;
+        // 呪文は SPELL_COLUMNS 列で横に並べる（左上 → 右上 → 左の2段目 …）
+        let column = cursor_position % SPELL_COLUMNS;
         match input {
-            GameInput::Up => new_cursor_position = cursor_position.saturating_sub(1),
+            GameInput::Up => {
+                new_cursor_position = cursor_position
+                    .checked_sub(SPELL_COLUMNS)
+                    .unwrap_or(cursor_position);
+            }
             GameInput::Down => {
-                new_cursor_position = (cursor_position + 1).min(spell_list.len().saturating_sub(1))
+                let below = cursor_position + SPELL_COLUMNS;
+                if below < spell_list.len() {
+                    new_cursor_position = below;
+                }
+            }
+            GameInput::Left => {
+                if column > 0 {
+                    new_cursor_position = cursor_position - 1;
+                }
+            }
+            GameInput::Right => {
+                let right = cursor_position + 1;
+                if column + 1 < SPELL_COLUMNS && right < spell_list.len() {
+                    new_cursor_position = right;
+                }
             }
             GameInput::Confirm => {
                 let spell_id = spell_list.get(cursor_position)?;
@@ -411,7 +434,6 @@ impl MemberCommandInput {
             GameInput::Cancel => {
                 self.pop_command();
             }
-            GameInput::Left | GameInput::Right => {}
         }
         if new_cursor_position != cursor_position {
             self.update_cursor_position(new_cursor_position);
@@ -679,6 +701,7 @@ impl MemberCommand {
 mod tests {
     use super::*;
     use crate::game::enemies::create_two_enemy_groups;
+    use crate::game::skill::Cost;
 
     #[test]
     fn quit_sets_should_quit() {
@@ -957,13 +980,70 @@ mod tests {
         );
     }
 
+    /// 呪文一覧のカーソル位置
+    fn spell_cursor(app: &App) -> usize {
+        let (input_stack, _) = member_input(app);
+        input_stack
+            .last()
+            .expect("入力スタックは空にならない")
+            .cursor_position()
+    }
+
+    #[test]
+    fn right_and_left_in_spell_select_move_between_columns() {
+        let app = App::default();
+        assert!(
+            learned_spells(&app, 1).len() >= 2,
+            "けんじゃは呪文を2つ以上覚えている"
+        );
+        let mut app = sage_app(vec![
+            command_select(MAGIC_POSITION),
+            sage_spell_select(&app, 0),
+        ]);
+
+        app.handle_input(Some(Input::Game(GameInput::Right)));
+        assert_eq!(spell_cursor(&app), 1);
+
+        // 右端の列からは、それ以上右に動かない
+        app.handle_input(Some(Input::Game(GameInput::Right)));
+        assert_eq!(spell_cursor(&app), 1);
+
+        app.handle_input(Some(Input::Game(GameInput::Left)));
+        assert_eq!(spell_cursor(&app), 0);
+
+        // 左端の列からは、それ以上左に動かない
+        app.handle_input(Some(Input::Game(GameInput::Left)));
+        assert_eq!(spell_cursor(&app), 0);
+    }
+
+    #[test]
+    fn up_and_down_in_spell_select_stay_when_no_row() {
+        // けんじゃの呪文は1行に収まっているので、上下には動かない
+        let app = App::default();
+        assert!(learned_spells(&app, 1).len() <= SPELL_COLUMNS);
+        let mut app = sage_app(vec![
+            command_select(MAGIC_POSITION),
+            sage_spell_select(&app, 1),
+        ]);
+
+        app.handle_input(Some(Input::Game(GameInput::Down)));
+        assert_eq!(spell_cursor(&app), 1);
+
+        app.handle_input(Some(Input::Game(GameInput::Up)));
+        assert_eq!(spell_cursor(&app), 1);
+    }
+
     #[test]
     fn confirm_spell_without_enough_mp_does_nothing() {
         let app = App::default();
         let spell_select = sage_spell_select(&app, 0);
         let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
-        // ファイアボルト（消費MP3）に足りない
-        app.world.state.party_members[1].vitals.mp.current = 2;
+        // 一覧の先頭の呪文（ファイアボルト）の消費MPに1足りない
+        let spell_id = learned_spells(&app, 1)[0];
+        let Some(Cost::Mp(cost)) = app.world.skill(spell_id).cost else {
+            panic!("先頭の呪文は MP を消費する");
+        };
+        app.world.state.party_members[1].vitals.mp.current = cost - 1;
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 

@@ -536,11 +536,19 @@ mod tests {
         assert!(world.can_use_skill(MEMBER, NORMAL_ATTACK_SKILL_ID));
     }
 
+    /// ファイアボルトの消費MP（マスタの値を変えてもテストが壊れないよう、決め打ちしない）
+    fn fire_bolt_cost(world: &World) -> u32 {
+        let Some(Cost::Mp(cost)) = world.skill(FIRE_BOLT_SKILL_ID).cost else {
+            panic!("ファイアボルトは MP を消費する");
+        };
+        cost
+    }
+
     #[test]
     fn mp_skill_is_usable_when_mp_is_enough() {
-        // ファイアボルトの消費MPは3
         let mut world = world();
-        set_mp(&mut world, 4);
+        let cost = fire_bolt_cost(&world);
+        set_mp(&mut world, cost + 1);
         assert!(world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
     }
 
@@ -548,14 +556,16 @@ mod tests {
     fn mp_skill_is_usable_when_mp_equals_cost() {
         // ちょうど0になる場合も使える
         let mut world = world();
-        set_mp(&mut world, 3);
+        let cost = fire_bolt_cost(&world);
+        set_mp(&mut world, cost);
         assert!(world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
     }
 
     #[test]
     fn mp_skill_is_not_usable_when_mp_is_short() {
         let mut world = world();
-        set_mp(&mut world, 2);
+        let cost = fire_bolt_cost(&world);
+        set_mp(&mut world, cost - 1);
         assert!(!world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
     }
 

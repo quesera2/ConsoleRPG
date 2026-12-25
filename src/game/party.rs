@@ -1,4 +1,4 @@
-use crate::game::skill::{FIRE_BOLT_SKILL_ID, SkillId};
+use crate::game::skill::{FIRE_BOLT_SKILL_ID, SkillId, THUNDER_WAVE_SKILL_ID};
 use crate::game::status::{Pool, Status, Vitals};
 use crate::game::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
 use std::collections::BTreeSet;
@@ -38,7 +38,7 @@ pub(crate) fn create_party_data() -> Vec<PartyData> {
                 dexterity: 12,
                 wisdom: 9,
             },
-            learned_spells: BTreeSet::from([FIRE_BOLT_SKILL_ID]),
+            learned_spells: BTreeSet::from([FIRE_BOLT_SKILL_ID, THUNDER_WAVE_SKILL_ID]),
             weapon: QUARTERSTAFF,
         },
     ]

@@ -2,9 +2,10 @@ use crate::game::dice::{D6, Dice};
 
 /// 通常攻撃のスキル ID
 pub(crate) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
-
 /// ファイアボルトのスキル ID
 pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
+/// サンダーウェイブのスキル ID
+pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(3);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_TARGET_NAME: &str = "{target_name}";
@@ -24,8 +25,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
         Skill {
             id: FIRE_BOLT_SKILL_ID,
             name: "ファイアボルト".to_string(),
-            description: "てきひとりに\nひのやをとばす".to_string(),
-            cost: Some(Cost::Mp(3)),
+            description: "てき１たいに\nひのやをとばす".to_string(),
+            cost: Some(Cost::Mp(4)),
             target: TargetScope::SingleOpponent,
             effect: Effect::Damage {
                 check: Check::SavingThrow,
@@ -35,6 +36,23 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     count: 2,
                 },
                 element: DamageKind::Fire,
+            },
+            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+        },
+        Skill {
+            id: THUNDER_WAVE_SKILL_ID,
+            name: "サンダーウェイブ".to_string(),
+            description: "てきグループを\nしびれさせる".to_string(),
+            cost: Some(Cost::Mp(11)),
+            target: TargetScope::OpponentGroup,
+            effect: Effect::Damage {
+                check: Check::SavingThrow,
+                power: Power {
+                    flat: 0,
+                    dice: D6,
+                    count: 2,
+                },
+                element: DamageKind::Lightning,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
         },
