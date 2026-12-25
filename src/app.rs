@@ -6,7 +6,7 @@ mod ui;
 use crate::game::battle::{
     BattleEvent, BattleResult, GameAction, Selection, check_battle_result, resolve_turn,
 };
-use crate::game::enemies::{EnemyId, create_enemy_groups};
+use crate::game::enemies::{EnemyGroup, EnemyId, create_enemy_groups};
 use crate::game::party::{PartyMemberId, create_party_data};
 use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId, TargetScope, create_skills};
 use crate::game::world::{GameUnit, HpChangedReason, MessageEffect, World};
@@ -45,7 +45,14 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        let world = World::new(create_party_data(), create_skills(), create_enemy_groups());
+        Self::with_enemy_groups(create_enemy_groups())
+    }
+}
+
+impl App {
+    /// 出現する敵のグループを指定して作る
+    fn with_enemy_groups(enemy_groups: Vec<EnemyGroup>) -> Self {
+        let world = World::new(create_party_data(), create_skills(), enemy_groups);
         let enemy_display_states = world
             .state
             .enemies()
@@ -61,9 +68,7 @@ impl Default for App {
             rng: StdRng::try_from_rng(&mut SysRng).expect("起動時に乱数のシードを取得できるはず"),
         }
     }
-}
 
-impl App {
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         while !self.should_quit {
             self.update(Instant::now());
@@ -700,12 +705,17 @@ impl MemberCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::enemies::create_two_enemy_groups;
+    use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::skill::Cost;
+
+    /// テスト用の App。敵はスライム3体の1グループ（本物の出現パターンに左右されない）
+    fn test_app() -> App {
+        App::with_enemy_groups(create_one_enemy_group())
+    }
 
     #[test]
     fn quit_sets_should_quit() {
-        let mut app = App::default();
+        let mut app = test_app();
         app.handle_input(Some(Input::System(SystemInput::Quit)));
         assert!(app.should_quit);
     }
@@ -714,7 +724,7 @@ mod tests {
 
     #[test]
     fn down_moves_party_command_cursor() {
-        let mut app = App::default();
+        let mut app = test_app();
         app.handle_input(Some(Input::Game(GameInput::Down)));
         assert_eq!(party_command_cursor(&app), 1);
     }
@@ -728,7 +738,7 @@ mod tests {
 
     #[test]
     fn up_at_top_stays_at_top() {
-        let mut app = App::default();
+        let mut app = test_app();
         app.handle_input(Some(Input::Game(GameInput::Up)));
         assert_eq!(party_command_cursor(&app), 0);
     }
@@ -743,7 +753,7 @@ mod tests {
 
     #[test]
     fn confirm_fight_moves_to_member_command_select_with_empty_stack() {
-        let mut app = App::default();
+        let mut app = test_app();
         // 初期位置は先頭の「たたかう」
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         let (input_stack, selected_commands) = member_input(&app);
@@ -756,7 +766,7 @@ mod tests {
 
     #[test]
     fn down_in_member_command_select_moves_cursor_and_keeps_stack() {
-        let app = App::default();
+        let app = test_app();
         let stack = vec![attack_action(&app, 0)];
         let mut app = member_command_app(vec![command_select(0)], stack);
         app.handle_input(Some(Input::Game(GameInput::Down)));
@@ -794,7 +804,7 @@ mod tests {
 
     #[test]
     fn cancel_in_second_member_command_select_pops_and_returns_to_previous_member() {
-        let app = App::default();
+        let app = test_app();
         let stack = vec![attack_action(&app, 0)];
         let mut app = member_command_app(vec![command_select(1)], stack);
         assert_eq!(current_input_member(&app), Some(member_id(&app, 1)));
@@ -812,9 +822,11 @@ mod tests {
 
     #[test]
     fn down_in_enemy_select_moves_cursor() {
-        let mut app = member_command_app(enemy_select(0), vec![]);
-        // 初期の敵は1グループだけなので、カーソルを動かせるよう2グループにする
-        app.world.state.enemy_groups = create_two_enemy_groups();
+        // カーソルを動かせるよう、敵を2グループにする
+        let mut app = App {
+            battle_phase: member_command_app(enemy_select(0), vec![]).battle_phase,
+            ..App::with_enemy_groups(create_two_enemy_groups())
+        };
 
         app.handle_input(Some(Input::Game(GameInput::Down)));
         let (input_stack, _) = member_input(&app);
@@ -824,7 +836,7 @@ mod tests {
 
     #[test]
     fn cancel_in_enemy_select_returns_to_same_member_command_select() {
-        let app = App::default();
+        let app = test_app();
         let stack = vec![attack_action(&app, 0)];
         let mut app = member_command_app(enemy_select(1), stack);
         app.handle_input(Some(Input::Game(GameInput::Cancel)));
@@ -858,7 +870,7 @@ mod tests {
 
     #[test]
     fn confirm_in_enemy_select_by_last_member_moves_to_display_message() {
-        let app = App::default();
+        let app = test_app();
         let stack = vec![attack_action(&app, 0)];
         let mut app = member_command_app(enemy_select(0), stack);
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
@@ -896,7 +908,7 @@ mod tests {
 
     /// 2人目（けんじゃ）のコマンド入力中の App。1人目の行動は決定済み
     fn sage_app(selected_input_stack: Vec<CommandSelect>) -> App {
-        let app = App::default();
+        let app = test_app();
         let selected_commands = vec![attack_action(&app, 0)];
         member_command_app(selected_input_stack, selected_commands)
     }
@@ -958,7 +970,7 @@ mod tests {
 
     #[test]
     fn confirm_single_target_spell_pushes_enemy_select_with_spell() {
-        let app = App::default();
+        let app = test_app();
         let spell_select = sage_spell_select(&app, 0);
         let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
         let spell_id = learned_spells(&app, 1)[0];
@@ -991,7 +1003,7 @@ mod tests {
 
     #[test]
     fn right_and_left_in_spell_select_move_between_columns() {
-        let app = App::default();
+        let app = test_app();
         assert!(
             learned_spells(&app, 1).len() >= 2,
             "けんじゃは呪文を2つ以上覚えている"
@@ -1019,7 +1031,7 @@ mod tests {
     #[test]
     fn up_and_down_in_spell_select_stay_when_no_row() {
         // けんじゃの呪文は1行に収まっているので、上下には動かない
-        let app = App::default();
+        let app = test_app();
         assert!(learned_spells(&app, 1).len() <= SPELL_COLUMNS);
         let mut app = sage_app(vec![
             command_select(MAGIC_POSITION),
@@ -1035,7 +1047,7 @@ mod tests {
 
     #[test]
     fn confirm_spell_without_enough_mp_does_nothing() {
-        let app = App::default();
+        let app = test_app();
         let spell_select = sage_spell_select(&app, 0);
         let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
         // 一覧の先頭の呪文（ファイアボルト）の消費MPに1足りない
@@ -1058,7 +1070,7 @@ mod tests {
 
     #[test]
     fn cancel_in_enemy_select_after_spell_returns_to_spell_select() {
-        let app = App::default();
+        let app = test_app();
         let spell_select = sage_spell_select(&app, 0);
         let spell_id = learned_spells(&app, 1)[0];
         let mut app = sage_app(vec![
@@ -1083,7 +1095,7 @@ mod tests {
 
     #[test]
     fn cancel_in_spell_select_returns_to_command_select_keeping_cursor() {
-        let app = App::default();
+        let app = test_app();
         let spell_select = sage_spell_select(&app, 0);
         let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select]);
 
@@ -1097,7 +1109,7 @@ mod tests {
 
     #[test]
     fn confirm_spell_target_by_last_member_moves_to_display_message() {
-        let app = App::default();
+        let app = test_app();
         let spell_select = sage_spell_select(&app, 0);
         let spell_id = learned_spells(&app, 1)[0];
         let mut app = sage_app(vec![
@@ -1170,7 +1182,7 @@ mod tests {
             battle_phase: BattlePhase::DisplayBattleResult(DisplayBattleResult::new(
                 BattleResult::Win,
             )),
-            ..App::default()
+            ..test_app()
         };
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
@@ -1187,7 +1199,7 @@ mod tests {
                 blink_timer: BlinkTimer::start(),
                 cursor_position,
             }),
-            ..App::default()
+            ..test_app()
         }
     }
 
@@ -1202,7 +1214,7 @@ mod tests {
                 selected_input_stack,
                 selected_commands,
             }),
-            ..App::default()
+            ..test_app()
         }
     }
 
@@ -1278,7 +1290,7 @@ mod tests {
                 show_next: false,
                 last_shown_at: Instant::now(),
             }),
-            ..App::default()
+            ..test_app()
         };
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
         assert!(matches!(
@@ -1297,7 +1309,7 @@ mod tests {
                 show_next: true,
                 last_shown_at: Instant::now(),
             }),
-            ..App::default()
+            ..test_app()
         }
     }
 
@@ -1312,7 +1324,7 @@ mod tests {
                 show_next: false,
                 last_shown_at: base,
             }),
-            ..App::default()
+            ..test_app()
         };
         (app, base)
     }
@@ -1435,7 +1447,7 @@ mod tests {
 
     /// 先頭の敵（`App::default` と同じデータの1体目）
     fn first_enemy() -> GameUnit {
-        App::default()
+        test_app()
             .world
             .state
             .enemies()

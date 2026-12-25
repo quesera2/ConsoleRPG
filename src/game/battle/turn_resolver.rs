@@ -210,14 +210,18 @@ impl<'a> TurnResolver<'a> {
 mod tests {
     use super::*;
     use crate::game::battle::Selection;
-    use crate::game::enemies::create_enemy_groups;
+    use crate::game::enemies::create_one_enemy_group;
     use crate::game::party::create_party_data;
     use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, create_skills};
     use rand::SeedableRng;
 
     /// ゆうしゃ（ID 1、INT 8）とけんじゃ（ID 2、INT 17）、スライム3体（グループ 0、WIS 2）
     fn world() -> World {
-        World::new(create_party_data(), create_skills(), create_enemy_groups())
+        World::new(
+            create_party_data(),
+            create_skills(),
+            create_one_enemy_group(),
+        )
     }
 
     const HERO: PartyMemberId = PartyMemberId(1);

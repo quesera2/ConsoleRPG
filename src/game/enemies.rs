@@ -14,6 +14,27 @@ const SLIME_ART: &[&str] = &[
 ];
 
 pub(crate) fn create_enemy_groups() -> Vec<EnemyGroup> {
+    vec![
+        EnemyGroup {
+            id: EnemyGroupId(0),
+            enemies: (0..2)
+                .map(|n| Enemy::new(EnemyId(n), EnemyType::Slime, Some(n)))
+                .collect(),
+        },
+        EnemyGroup {
+            id: EnemyGroupId(1),
+            enemies: (0..1)
+                .map(|n| Enemy::new(EnemyId(n + 2), EnemyType::Slime, Some(n + 2)))
+                .collect(),
+        },
+    ]
+}
+
+/// テスト用：スライム3体のグループを1つ（グループ ID 0、敵の ID は 0〜2）
+///
+/// 本物の出現パターン（`create_enemy_groups`）を変えてもテストが壊れないよう、テストではこちらを使う
+#[cfg(test)]
+pub(crate) fn create_one_enemy_group() -> Vec<EnemyGroup> {
     vec![EnemyGroup {
         id: EnemyGroupId(0),
         enemies: (0..3)
