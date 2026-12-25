@@ -2,12 +2,13 @@ use crate::app::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SH
 use crate::app::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
 use crate::game::battle::BattleResult;
 use crate::game::enemies::{EnemyArt, EnemyGroup, EnemyId};
+use crate::game::skill::{Cost, Skill};
 use crate::game::world::World;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect, Spacing};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::merge::MergeStrategy;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, LineGauge, Padding, Paragraph, Widget};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -19,6 +20,8 @@ const DEAD_COLOR: Color = Color::Indexed(203);
 const STATUS_COLUMN_WIDTH: u16 = 8;
 /// ステータス欄の列と列の間隔
 const STATUS_COLUMN_SPACING: u16 = 1;
+/// ステータス欄の HP/MP を、全角何文字の幅で右寄せするか
+const STATUS_DIGITS: usize = 3;
 
 impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
@@ -78,45 +81,82 @@ impl Widget for &App {
             }
             BattlePhase::MemberCommandInput {
                 blink_timer,
-                selected_phase,
+                selected_input_stack,
                 ..
             } => {
                 let name = self
                     .current_input_member()
                     .map(|member_id| self.world.name(member_id.into()))
                     .unwrap_or_default();
-                match selected_phase {
-                    MemberCommandInputPhase::CommandSelect { cursor_position } => {
-                        render_member_command(
-                            &name,
-                            blink_timer.is_on().then_some(*cursor_position),
-                            window_style,
-                            bottom_area,
-                            buf,
-                        );
-                    }
-                    MemberCommandInputPhase::AttackEnemySelect {
-                        selected_command,
-                        cursor_position,
-                    } => {
-                        // 選んだコマンドの位置には、点滅しないカーソルを残す
-                        let selected_position = MemberCommand::ALL
-                            .iter()
-                            .position(|c| c == selected_command);
-                        let member_command_width = render_member_command(
-                            &name,
-                            selected_position,
-                            window_style,
-                            bottom_area,
-                            buf,
-                        );
-                        render_enemy_list(
-                            &self.active_enemy_groups(),
-                            blink_timer.is_on().then_some(*cursor_position),
-                            member_command_width,
-                            bottom_area,
-                            buf,
-                        );
+                // 下に積まれた画面から順に重ねて描く。
+                // 一番上だけが操作中なので、カーソルを点滅させ、それ以外は点滅しないカーソルと一段暗い色で描く
+                let top_index = selected_input_stack.len().saturating_sub(1);
+                // 直前に描いた枠の右端。次の枠はその右隣に描く
+                let mut left_width = 0;
+                for (index, phase) in selected_input_stack.iter().enumerate() {
+                    let is_top = index == top_index;
+                    let style = if is_top {
+                        window_style
+                    } else {
+                        background_window_style(window_style)
+                    };
+                    let cursor = |cursor_position: usize| {
+                        if is_top {
+                            blink_timer.is_on().then_some(cursor_position)
+                        } else {
+                            Some(cursor_position)
+                        }
+                    };
+                    match phase {
+                        MemberCommandInputPhase::CommandSelect { cursor_position } => {
+                            left_width = render_member_command(
+                                &name,
+                                cursor(*cursor_position),
+                                style,
+                                bottom_area,
+                                buf,
+                            );
+                        }
+                        MemberCommandInputPhase::AttackEnemySelect {
+                            cursor_position, ..
+                        } => {
+                            render_enemy_list(
+                                &self.active_enemy_groups(),
+                                cursor(*cursor_position),
+                                left_width,
+                                style,
+                                bottom_area,
+                                buf,
+                            );
+                        }
+                        MemberCommandInputPhase::SpellSelect {
+                            cursor_position,
+                            spell_list,
+                        } => {
+                            let current_mp = self
+                                .current_input_member()
+                                .and_then(|member_id| {
+                                    self.world
+                                        .state
+                                        .party_members
+                                        .iter()
+                                        .find(|member| member.id == member_id)
+                                })
+                                .map_or(0, |member| member.vitals.mp.current);
+                            let spells: Vec<&Skill> = spell_list
+                                .iter()
+                                .map(|&spell_id| self.world.skill(spell_id))
+                                .collect();
+                            left_width = render_spell_list(
+                                &spells,
+                                *cursor_position,
+                                cursor(*cursor_position),
+                                current_mp,
+                                style,
+                                bottom_area,
+                                buf,
+                            );
+                        }
                     }
                 }
             }
@@ -154,8 +194,8 @@ impl Widget for &App {
 /// ┌──────────────────┐
 /// │ ゆうしゃ そうりょ │
 /// ├──────────────────┤
-/// │ HP: 30   HP: 24  │
-/// │ MP: 10   MP: 20  │
+/// │ Ｈ　３０ Ｈ　２４ │
+/// │ Ｍ　１０ Ｍ　２０ │
 /// └──────────────────┘
 /// ```
 fn render_status(world: &World, area: Rect, buf: &mut Buffer) {
@@ -200,8 +240,15 @@ fn render_status(world: &World, area: Rect, buf: &mut Buffer) {
         let name = world.name(member.id.into());
         Line::from(name).render(name_column, buf);
 
-        let hp = Line::from(format!("HP: {hp}", hp = member.vitals.hp.current));
-        let mp = Line::from(format!("MP: {mp}", mp = member.vitals.mp.current));
+        // 「Ｈ」「Ｍ」と、全角3文字に右寄せした数値で、列の幅（全角4文字）にちょうど収める
+        let hp = Line::from(format!(
+            "Ｈ{hp}",
+            hp = to_fullwidth_digits(member.vitals.hp.current, STATUS_DIGITS)
+        ));
+        let mp = Line::from(format!(
+            "Ｍ{mp}",
+            mp = to_fullwidth_digits(member.vitals.mp.current, STATUS_DIGITS)
+        ));
         Paragraph::new(vec![hp, mp]).render(vitals_column, buf);
     }
 }
@@ -291,12 +338,26 @@ fn render_party_command(cursor_position: Option<usize>, area: Rect, buf: &mut Bu
         .flex(Flex::Start)
         .areas(area);
     render_command_list(
-        Block::bordered().title("コマンド"),
+        Block::bordered(),
         lines,
         cursor_position,
-        command_area,
+        Rect {
+            height: u16::try_from(PartyCommand::ALL.len() + 2)
+                .expect("パーティーコマンドはu16に収まる"),
+            ..command_area
+        },
         buf,
     );
+}
+
+/// 操作中ではない（下に積まれた）ウィンドウのスタイル
+///
+/// 白は一段暗い灰色にする。瀕死・死亡の色はそのまま残し、端末の DIM（薄く表示）で暗くする
+fn background_window_style(window_style: Style) -> Style {
+    match window_style.fg {
+        Some(Color::White) => window_style.fg(Color::Gray),
+        _ => window_style.add_modifier(Modifier::DIM),
+    }
 }
 
 /// 入力中のメンバーの名前とキャラコマンドを、区切り線でつないだ1つの枠として描く
@@ -377,11 +438,147 @@ fn render_command_list(
     }
 }
 
+/// 呪文ウィンドウの中身の行数（説明4行 + 区切り線1行 + 消費MP1行）
+const SPELL_WINDOW_INNER_HEIGHT: u16 = 6;
+/// 呪文の説明の最大行数
+const SPELL_DESCRIPTION_HEIGHT: u16 = 4;
+/// 呪文ウィンドウを、下部の領域の左右から内側に寄せる幅
+const SPELL_WINDOW_INSET: u16 = 4;
+/// 呪文ウィンドウ右側（説明と消費MP）の中身の幅（全角7文字）
+const SPELL_DETAIL_WIDTH: u16 = 14;
+/// 消費MPと現在MPを、それぞれ全角何文字の幅で右寄せするか
+const MP_DIGITS: usize = 3;
+
+/// 呪文の一覧と、カーソル位置の呪文の説明・消費MPを、下部の領域の左右から少し内側に寄せて、
+/// コマンドの枠の上に重ねて描く
+///
+/// 下端を下部の領域にそろえ、収まらない分は上（戦闘エリア）にはみ出す。
+/// 次のウィンドウ（対象の選択）は呪文名の右隣から重ねて描けるよう、左端から呪文名の右端までの幅を返す
+///
+/// ```text
+/// ┌───┌───────────────────────────┬──────────────┐
+/// │ け│▶ファイアボルト              │てきひとりに  │
+/// ├───│  ほのお                   │ひのやをとばす│
+/// │  こ│                           │              │
+/// │▶じ│                           │              │
+/// │  ぼ│                           ├──────────────┤
+/// │  ど│                           │　　３／　２２│
+/// └───└───────────────────────────┴──────────────┘
+/// ```
+fn render_spell_list(
+    spells: &[&Skill],
+    selected: usize,
+    cursor_position: Option<usize>,
+    current_mp: u32,
+    window_style: Style,
+    area: Rect,
+    buf: &mut Buffer,
+) -> u16 {
+    let lines: Vec<Line<'static>> = spells
+        .iter()
+        .map(|spell| Line::from(format!("  {name}", name = spell.name)))
+        .collect();
+
+    let names_width = lines_width(&lines);
+    // 枠線2本 + 中身
+    let detail_width = SPELL_DETAIL_WIDTH + 2;
+    let height = SPELL_WINDOW_INNER_HEIGHT + 2;
+    // 左右を内側に寄せる。下にあるコマンドの枠の上に重なる
+    let x = area.x + SPELL_WINDOW_INSET;
+    let window_area = Rect {
+        x,
+        y: area.bottom().saturating_sub(height),
+        width: area.width.saturating_sub(SPELL_WINDOW_INSET * 2),
+        height,
+    }
+    .intersection(*buf.area());
+
+    // 下にあるウィンドウや敵の絵が透けないように、塗りつぶしてから描く
+    clear_wide_chars_left_of(window_area, buf);
+    Clear.render(window_area, buf);
+    buf.set_style(window_area, window_style);
+
+    // 呪文名の枠は残りの幅をすべて使い、説明の枠は右端に固定幅で置く。境目の枠線1列を重ねる
+    let [list_area, detail_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(detail_width)])
+            .spacing(Spacing::Overlap(1))
+            .areas(window_area);
+    // 説明の枠（中身4行）と消費MPの枠（中身1行）を、境目の枠線1行を重ねて並べる
+    let [description_area, mp_area] = Layout::vertical([
+        Constraint::Length(SPELL_DESCRIPTION_HEIGHT + 2),
+        Constraint::Length(3),
+    ])
+    .spacing(Spacing::Overlap(1))
+    .areas(detail_area);
+
+    // 重なった枠線を ┬ ├ ┤ ┴ につなげる
+    let block = Block::bordered().merge_borders(MergeStrategy::Exact);
+    // 呪文を覚えていないときは空の枠だけを出し、選べるものがないので ▶ も出さない
+    let cursor_position = cursor_position.filter(|_| !spells.is_empty());
+    render_command_list(block.clone(), lines, cursor_position, list_area, buf);
+
+    let description_inner = block.inner(description_area);
+    block.clone().render(description_area, buf);
+    let mp_inner = block.inner(mp_area);
+    block.render(mp_area, buf);
+
+    if let Some(spell) = spells.get(selected) {
+        let description: Vec<Line> = spell.description.lines().map(Line::from).collect();
+        Paragraph::new(description).render(description_inner, buf);
+
+        // 消費MPは今のところMPだけ。HPを消費する呪文やコストなしは0と表示する
+        let cost = match spell.cost {
+            Some(Cost::Mp(mp)) => mp,
+            Some(Cost::Hp(_)) | None => 0,
+        };
+        Line::from(format!(
+            "{cost}／{current}",
+            cost = to_fullwidth_digits(cost, MP_DIGITS),
+            current = to_fullwidth_digits(current_mp, MP_DIGITS),
+        ))
+        .right_aligned()
+        .render(mp_inner, buf);
+    }
+
+    // 左の枠線1列 + 呪文名
+    x - area.x + 1 + names_width
+}
+
+/// 枠を重ねて描く前に、枠のすぐ左の列にある全角文字を消す
+///
+/// 全角文字は2マスを使うので、右半分が枠の左端の列にかかっていると、
+/// 枠線を描いても端末上では全角文字のほうが表示され、枠線が消えてしまう
+fn clear_wide_chars_left_of(area: Rect, buf: &mut Buffer) {
+    let Some(x) = area.x.checked_sub(1) else {
+        return;
+    };
+    for y in area.top()..area.bottom() {
+        if let Some(cell) = buf.cell_mut((x, y))
+            && Span::raw(cell.symbol()).width() > 1
+        {
+            cell.set_symbol(" ");
+        }
+    }
+}
+
+/// 数値を全角数字にし、全角スペースで `width` 文字に右寄せする（`width` 以上の桁はそのまま）
+fn to_fullwidth_digits(value: impl std::fmt::Display, width: usize) -> String {
+    let diff = u32::from('０') - u32::from('0');
+    let digits: String = value
+        .to_string()
+        .chars()
+        .map(|c| char::from_u32(u32::from(c) + diff).expect("０〜９の範囲に必ず収まる"))
+        .collect();
+    let padding = "　".repeat(width.saturating_sub(digits.chars().count()));
+    format!("{padding}{digits}")
+}
+
 /// 敵グループの一覧を、左側のコマンドの枠（幅 `command_width`）の右隣に描く
 fn render_enemy_list(
     enemy_groups: &[&EnemyGroup],
     cursor_position: Option<usize>,
     command_width: u16,
+    window_style: Style,
     area: Rect,
     buf: &mut Buffer,
 ) {
@@ -399,20 +596,18 @@ fn render_enemy_list(
     let enemy_list = Block::bordered();
     let enemy_inner = enemy_list.inner(enemy_list_area);
 
+    // 下に積まれたウィンドウの上に重ねて描くので、塗りつぶしてから描く
+    clear_wide_chars_left_of(enemy_list_area, buf);
+    Clear.render(enemy_list_area, buf);
+    buf.set_style(enemy_list_area, window_style);
     enemy_list.render(enemy_list_area, buf);
 
-    let diff = u32::from('０') - u32::from('0');
     for (row, group) in enemy_inner.rows().zip(enemy_groups) {
         // 同じ行に左寄せと右寄せで重ねて描く
         Line::from(format!("  {name}", name = group.name()))
             .left_aligned()
             .render(row, buf);
-        let count = group
-            .living_enemy_count()
-            .to_string()
-            .chars()
-            .map(|c| char::from_u32(u32::from(c) + diff).expect("０〜９の範囲に必ず収まる"))
-            .collect::<String>();
+        let count = to_fullwidth_digits(group.living_enemy_count(), 0);
         Line::from(format!("ー　{count}ひき "))
             .right_aligned()
             .render(row, buf);

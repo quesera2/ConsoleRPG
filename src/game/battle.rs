@@ -15,6 +15,8 @@ pub(crate) enum Selection {
     PartyGroup,
     /// 敵グループ
     EnemyGroup(EnemyGroupId),
+    /// 敵全体
+    EnemyAll,
 }
 
 /// 誰がどういう行動をしたかを表す

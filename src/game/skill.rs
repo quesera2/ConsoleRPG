@@ -41,12 +41,12 @@ pub(crate) fn create_skills() -> Vec<Skill> {
     ]
 }
 
-#[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, Hash, PartialOrd, Ord, Eq, PartialEq, Debug)]
 pub(crate) struct SkillId(pub(super) u8);
 
 /// アクションのターゲット種類
-#[derive(Copy, Clone, Debug)]
-pub(super) enum TargetScope {
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum TargetScope {
     /// 自分自身
     Myself,
     /// 味方一人を選択する
@@ -92,7 +92,7 @@ pub(super) struct AttackMethod {
 }
 
 /// スキル効果
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(super) enum Effect {
     /// 攻撃手段に依存した攻撃
     AttackMethod,
@@ -107,8 +107,8 @@ pub(super) enum Effect {
 }
 
 /// 消費コスト
-#[derive(Copy, Clone, Debug)]
-pub(super) enum Cost {
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Cost {
     Mp(u32),
     Hp(u32),
 }
@@ -124,13 +124,13 @@ pub(super) enum DamageKind {
     Lightning,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Skill {
-    pub(super) id: SkillId,
-    pub(super) name: String,
-    pub(super) description: String,
-    pub(super) cost: Option<Cost>,
-    pub(super) target: TargetScope,
+    pub(crate) id: SkillId,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) cost: Option<Cost>,
+    pub(crate) target: TargetScope,
     pub(super) effect: Effect,
     pub(super) message_format: String,
 }

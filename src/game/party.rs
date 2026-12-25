@@ -1,5 +1,7 @@
+use crate::game::skill::{FIRE_BOLT_SKILL_ID, SkillId};
 use crate::game::status::{Pool, Status, Vitals};
 use crate::game::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
+use std::collections::BTreeSet;
 
 pub(crate) fn create_party_data() -> Vec<PartyData> {
     vec![
@@ -18,6 +20,7 @@ pub(crate) fn create_party_data() -> Vec<PartyData> {
                 dexterity: 14,
                 wisdom: 9,
             },
+            learned_spells: BTreeSet::default(),
             weapon: LONG_SWORD,
         },
         PartyData {
@@ -35,6 +38,7 @@ pub(crate) fn create_party_data() -> Vec<PartyData> {
                 dexterity: 12,
                 wisdom: 9,
             },
+            learned_spells: BTreeSet::from([FIRE_BOLT_SKILL_ID]),
             weapon: QUARTERSTAFF,
         },
     ]
@@ -47,6 +51,7 @@ pub(crate) struct PartyData {
     pub(super) name: String,
     pub(super) vitals: Vitals,
     pub(super) status: Status,
+    pub(super) learned_spells: BTreeSet<SkillId>,
     /// 装備している武器（装備の仕組みがないので暫定的にここで持つ）
     pub(super) weapon: Weapon,
 }

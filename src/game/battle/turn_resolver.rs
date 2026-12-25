@@ -149,6 +149,7 @@ impl<'a> TurnResolver<'a> {
             Selection::EnemyGroup(enemy_group_id) => {
                 self.choose_minimum_hp_enemy(enemy_group_id).into()
             }
+            Selection::EnemyAll => todo!("敵全体選択は未実装"),
         }
     }
 

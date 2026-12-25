@@ -94,6 +94,21 @@ impl World {
         }
     }
 
+    /// `member_id` が習得済みの呪文の一覧を返す
+    pub(crate) fn learned_spell_ids(&self, member_id: PartyMemberId) -> Vec<SkillId> {
+        self.master
+            .party_data(member_id)
+            .learned_spells
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    /// `skill_id` に対応する `Skill` を返す
+    pub(crate) fn skill(&self, skill_id: SkillId) -> &Skill {
+        &self.master.skill(skill_id)
+    }
+
     /// 通常攻撃に使う攻撃手段を引く（味方は装備した武器、敵は種族のデータから）
     pub(super) fn attack_method(&self, unit: GameUnit) -> AttackMethod {
         match unit {
@@ -250,6 +265,7 @@ mod tests {
     use crate::game::enemies::{EnemyGroupId, EnemyType};
     use crate::game::skill::create_skills;
     use crate::game::weapon::LONG_SWORD;
+    use std::collections::BTreeSet;
 
     const MEMBER_ID: PartyMemberId = PartyMemberId(1);
     // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する
@@ -278,6 +294,7 @@ mod tests {
                 dexterity: 14,
                 wisdom: 9,
             },
+            learned_spells: BTreeSet::default(),
             weapon: LONG_SWORD,
         };
         let enemy_groups = vec![
