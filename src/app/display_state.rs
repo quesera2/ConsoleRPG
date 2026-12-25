@@ -1,5 +1,5 @@
 use crate::game::enemies::EnemyId;
-use crate::game::status::HpChangedReason;
+use crate::game::world::HpChangedReason;
 use ratatui::layout::Offset;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -140,7 +140,7 @@ impl EnemyDisplayState {
                 let elapsed = now.duration_since(last_hp_changed_at);
                 DAMAGE_BLINK_ANIMATION.frame_at(elapsed).unwrap_or(true)
             }
-            Some(HpChangedReason::Heal) | None => true,
+            Some(HpChangedReason::Heal) | Some(HpChangedReason::PayCost) | None => true,
         }
     }
 }

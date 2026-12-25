@@ -16,6 +16,15 @@ use std::time::Instant;
 const CRITICAL_COLOR: Color = Color::Indexed(221);
 const DEAD_COLOR: Color = Color::Indexed(203);
 
+// 操作中ではないウィンドウや、使えない項目の色（256色パレット）。
+// ANSI の White と Gray は端末の配色テーマによってほぼ同じ色に見えるので、パレットの番号で指定する
+/// 通常の白を暗くした色（232〜255 は黒から白への灰色の段階。数字が小さいほど暗い）
+const DIMMED_COLOR: Color = Color::Indexed(243);
+/// 瀕死の黄を暗くした色
+const DIMMED_CRITICAL_COLOR: Color = Color::Indexed(136);
+/// 死亡の赤を暗くした色
+const DIMMED_DEAD_COLOR: Color = Color::Indexed(131);
+
 /// ステータス欄の1人あたりの列幅（名前は全角4文字 = 8マスまで）
 const STATUS_COLUMN_WIDTH: u16 = 8;
 /// ステータス欄の列と列の間隔
@@ -126,12 +135,16 @@ impl Widget for &App {
                                 .iter()
                                 .find(|member| member.id == member_id)
                                 .map_or(0, |member| member.vitals.mp.current);
-                            let spells: Vec<&Skill> = spell_list
+                            // 使えるかどうかの判定は World に任せ、描画には結果だけを渡す
+                            let entries: Vec<SkillEntry> = spell_list
                                 .iter()
-                                .map(|&spell_id| self.world.skill(spell_id))
+                                .map(|&spell_id| SkillEntry {
+                                    skill: self.world.skill(spell_id),
+                                    enabled: self.world.can_use_skill(member_id.into(), spell_id),
+                                })
                                 .collect();
                             left_width = render_spell_list(
-                                &spells,
+                                &entries,
                                 cursor_position,
                                 cursor,
                                 current_mp,
@@ -332,12 +345,15 @@ fn render_party_command(cursor_position: Option<usize>, area: Rect, buf: &mut Bu
     );
 }
 
-/// 操作中ではない（下に積まれた）ウィンドウのスタイル
+/// 操作中ではない（下に積まれた）ウィンドウや、使えない項目のスタイル
 ///
-/// 白は一段暗い灰色にする。瀕死・死亡の色はそのまま残し、端末の DIM（薄く表示）で暗くする
+/// 白・瀕死・死亡の色を、それぞれパレットの暗い色に置き換える。
+/// それ以外の色は対応する暗い色がないので、端末の DIM（薄く表示）に任せる
 fn background_window_style(window_style: Style) -> Style {
     match window_style.fg {
-        Some(Color::White) => window_style.fg(Color::Gray),
+        Some(Color::White) => window_style.fg(DIMMED_COLOR),
+        Some(CRITICAL_COLOR) => window_style.fg(DIMMED_CRITICAL_COLOR),
+        Some(DEAD_COLOR) => window_style.fg(DIMMED_DEAD_COLOR),
         _ => window_style.add_modifier(Modifier::DIM),
     }
 }
@@ -420,6 +436,13 @@ fn render_command_list(
     }
 }
 
+/// スキルとそれが使用可能かどうかの組
+#[derive(Clone, Copy)]
+struct SkillEntry<'a> {
+    skill: &'a Skill,
+    enabled: bool,
+}
+
 /// 呪文ウィンドウの中身の行数（説明4行 + 区切り線1行 + 消費MP1行）
 const SPELL_WINDOW_INNER_HEIGHT: u16 = 6;
 /// 呪文の説明の最大行数
@@ -448,7 +471,7 @@ const MP_DIGITS: usize = 3;
 /// └───└───────────────────────────┴──────────────┘
 /// ```
 fn render_spell_list(
-    spells: &[&Skill],
+    spells: &[SkillEntry],
     selected: usize,
     cursor_position: Option<usize>,
     current_mp: u32,
@@ -458,7 +481,15 @@ fn render_spell_list(
 ) -> u16 {
     let lines: Vec<Line<'static>> = spells
         .iter()
-        .map(|spell| Line::from(format!("  {name}", name = spell.name)))
+        .map(|entry| {
+            let line = Line::from(format!("  {name}", name = entry.skill.name));
+            // 使えない呪文は、下に積まれたウィンドウと同じく一段暗く描く
+            if entry.enabled {
+                line
+            } else {
+                line.style(background_window_style(window_style))
+            }
+        })
         .collect();
 
     let names_width = lines_width(&lines);
@@ -504,12 +535,12 @@ fn render_spell_list(
     let mp_inner = block.inner(mp_area);
     block.render(mp_area, buf);
 
-    if let Some(spell) = spells.get(selected) {
-        let description: Vec<Line> = spell.description.lines().map(Line::from).collect();
+    if let Some(entry) = spells.get(selected) {
+        let description: Vec<Line> = entry.skill.description.lines().map(Line::from).collect();
         Paragraph::new(description).render(description_inner, buf);
 
         // 消費MPは今のところMPだけ。HPを消費する呪文やコストなしは0と表示する
-        let cost = match spell.cost {
+        let cost = match entry.skill.cost {
             Some(Cost::Mp(mp)) => mp,
             Some(Cost::Hp(_)) | None => 0,
         };

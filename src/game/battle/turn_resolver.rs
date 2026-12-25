@@ -2,7 +2,7 @@ use crate::game::battle::rule::{AttackResult, attack, choose_target, initiative}
 use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_result};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
-use crate::game::skill::{Check, Effect, Power, SkillId};
+use crate::game::skill::{Check, Cost, Effect, Power, SkillId};
 use crate::game::status::Status;
 use crate::game::world::{GameUnit, MessageEffect, Side, World};
 use rand::rngs::StdRng;
@@ -66,15 +66,41 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
-    fn push_action_message(&mut self, skill_id: SkillId, actor_name: &str, target_name: &str) {
+    /// スキル実行時のメッセージを組み立てる
+    /// スキル実行が不可能な場合は false を返却する
+    #[must_use]
+    fn push_action_message(
+        &mut self,
+        skill_id: SkillId,
+        actor: GameUnit,
+        target: GameUnit,
+    ) -> bool {
         let skill = self.world.master.skill(skill_id);
-        let message = skill.format_skill_message(actor_name, target_name);
-        self.push_message_event(message, None);
+        let message = skill.format_skill_message(&self.world.name(actor), &self.world.name(target));
+        if let Some(cost) = skill.cost {
+            if self.world.can_use_skill(actor, skill_id) {
+                self.push_message_event(
+                    message,
+                    Some(MessageEffect::PayCost { unit: actor, cost }),
+                );
+                true
+            } else {
+                self.push_message_event(message, None);
+                let cost_string = match cost {
+                    Cost::Mp(_) => "ＭＰ",
+                    Cost::Hp(_) => "ＨＰ",
+                };
+                self.push_message_event(format!("しかし{cost_string}がたりない。"), None);
+                false
+            }
+        } else {
+            self.push_message_event(message, None);
+            true
+        }
     }
 
     fn resolve_damage(&mut self, action: GameAction, check: Check, power: Power) {
         let actor_unit = action.actor;
-        let actor_name = self.world.name(actor_unit);
 
         // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
         // TODO: グループ攻撃・全体攻撃をどうするか？（skill.targetを使って判定するように修正する）
@@ -83,7 +109,9 @@ impl<'a> TurnResolver<'a> {
         let target_name = self.world.name(target_unit);
 
         // TODO: ターゲットの仕組みを直したら、これをresolve_actionに移動する
-        self.push_action_message(action.skill_id, &actor_name, &target_name);
+        if !self.push_action_message(action.skill_id, action.actor, target_unit) {
+            return;
+        }
 
         let attack_result = attack(
             self.world.state.status(actor_unit),

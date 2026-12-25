@@ -9,8 +9,7 @@ use crate::game::battle::{
 use crate::game::enemies::{EnemyId, create_enemy_groups};
 use crate::game::party::{PartyMemberId, create_party_data};
 use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId, TargetScope, create_skills};
-use crate::game::status::HpChangedReason;
-use crate::game::world::{GameUnit, MessageEffect, World};
+use crate::game::world::{GameUnit, HpChangedReason, MessageEffect, World};
 use crossterm::event;
 use display_state::{EnemyDisplayState, EnemyDisplayStatesExt, PartyDisplayState};
 use input::{GameInput, Input, SystemInput};
@@ -104,7 +103,7 @@ impl App {
         self.world.state.apply(effect);
         let after_hp = self.world.state.hp(target);
 
-        let reason = HpChangedReason::between(previous_hp.current, after_hp.current);
+        let reason = HpChangedReason::between(previous_hp.current, after_hp.current, effect);
         if let Some(reason) = reason {
             match target {
                 GameUnit::Party { .. } => {
@@ -387,6 +386,11 @@ impl MemberCommandInput {
             }
             GameInput::Confirm => {
                 let spell_id = spell_list.get(cursor_position)?;
+                let unit = self.current_input_member(world);
+                if !world.can_use_skill(unit.into(), *spell_id) {
+                    // 呪文が使用不可能な場合は何もしない
+                    return None;
+                }
                 let spell = world.skill(*spell_id);
                 match spell.target {
                     TargetScope::Myself | TargetScope::AllAllies => {
@@ -951,6 +955,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn confirm_spell_without_enough_mp_does_nothing() {
+        let app = App::default();
+        let spell_select = sage_spell_select(&app, 0);
+        let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
+        // ファイアボルト（消費MP3）に足りない
+        app.world.state.party_members[1].vitals.mp.current = 2;
+
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+
+        let (input_stack, selected_commands) = member_input(&app);
+        // 敵選択は積まれず、呪文一覧のまま
+        assert_eq!(
+            input_stack,
+            &vec![command_select(MAGIC_POSITION), spell_select]
+        );
+        assert_eq!(selected_commands.len(), 1);
     }
 
     #[test]

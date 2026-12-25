@@ -1,6 +1,6 @@
 use crate::game::enemies::{Enemy, EnemyGroup, EnemyId};
 use crate::game::party::{PartyData, PartyMember, PartyMemberId};
-use crate::game::skill::{AttackMethod, Skill, SkillId};
+use crate::game::skill::{AttackMethod, Cost, Skill, SkillId};
 use crate::game::status::{Pool, Status, Vitals};
 use std::collections::HashMap;
 
@@ -46,12 +46,51 @@ pub(crate) enum MessageEffect {
     Damage { unit: GameUnit, amount: u32 },
     /// 撃破
     Defeat { unit: GameUnit },
+    /// コストの支払い
+    PayCost { unit: GameUnit, cost: Cost },
 }
 
 impl MessageEffect {
     pub(crate) fn target(&self) -> GameUnit {
         match self {
-            MessageEffect::Damage { unit, .. } | MessageEffect::Defeat { unit } => *unit,
+            MessageEffect::Damage { unit, .. }
+            | MessageEffect::Defeat { unit }
+            | MessageEffect::PayCost { unit, .. } => *unit,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HpChangedReason {
+    Heal,
+    Damage,
+    PayCost,
+}
+
+impl HpChangedReason {
+    pub(crate) fn between(
+        previous: u32,
+        after: u32,
+        effect: MessageEffect,
+    ) -> Option<HpChangedReason> {
+        match effect {
+            MessageEffect::Damage { .. } => {
+                if after < previous {
+                    Some(HpChangedReason::Damage)
+                } else if after > previous {
+                    Some(HpChangedReason::Heal)
+                } else {
+                    None
+                }
+            }
+            MessageEffect::PayCost { .. } => {
+                if after < previous {
+                    Some(HpChangedReason::PayCost)
+                } else {
+                    None
+                }
+            }
+            MessageEffect::Defeat { .. } => None,
         }
     }
 }
@@ -107,6 +146,17 @@ impl World {
     /// `skill_id` に対応する `Skill` を返す
     pub(crate) fn skill(&self, skill_id: SkillId) -> &Skill {
         self.master.skill(skill_id)
+    }
+
+    /// スキルが使用可能かどうか判定する
+    pub(crate) fn can_use_skill(&self, unit: GameUnit, skill_id: SkillId) -> bool {
+        let skill = self.skill(skill_id);
+        let vitals = self.state.vitals(unit);
+        match skill.cost {
+            Some(Cost::Hp(v)) => vitals.hp.current >= v,
+            Some(Cost::Mp(v)) => vitals.mp.current >= v,
+            None => true,
+        }
     }
 
     /// 通常攻撃に使う攻撃手段を引く（味方は装備した武器、敵は種族のデータから）
@@ -220,6 +270,18 @@ impl BattleState {
                     }
                 }
             },
+            MessageEffect::PayCost { unit, cost } => {
+                if let Some(vitals) = self.vitals_mut(unit) {
+                    match cost {
+                        Cost::Mp(mp_cost) => {
+                            vitals.mp = vitals.mp.decrease(mp_cost);
+                        }
+                        Cost::Hp(hp_cost) => {
+                            vitals.hp = vitals.hp.decrease(hp_cost);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -270,7 +332,7 @@ impl BattleState {
 mod tests {
     use super::*;
     use crate::game::enemies::{EnemyGroupId, EnemyType};
-    use crate::game::skill::create_skills;
+    use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, create_skills};
     use crate::game::weapon::LONG_SWORD;
     use std::collections::BTreeSet;
 
@@ -458,5 +520,80 @@ mod tests {
 
         assert_eq!(enemy_deaths(&world), vec![vec![false, false], vec![false]]);
         assert!(!world.state.is_dead(MEMBER));
+    }
+
+    // --- スキルの使用可否 ---
+
+    /// メンバーの今の MP を書き換える
+    fn set_mp(world: &mut World, mp: u32) {
+        world.state.party_members[0].vitals.mp.current = mp;
+    }
+
+    #[test]
+    fn skill_without_cost_is_always_usable() {
+        let mut world = world();
+        set_mp(&mut world, 0);
+        assert!(world.can_use_skill(MEMBER, NORMAL_ATTACK_SKILL_ID));
+    }
+
+    #[test]
+    fn mp_skill_is_usable_when_mp_is_enough() {
+        // ファイアボルトの消費MPは3
+        let mut world = world();
+        set_mp(&mut world, 4);
+        assert!(world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
+    }
+
+    #[test]
+    fn mp_skill_is_usable_when_mp_equals_cost() {
+        // ちょうど0になる場合も使える
+        let mut world = world();
+        set_mp(&mut world, 3);
+        assert!(world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
+    }
+
+    #[test]
+    fn mp_skill_is_not_usable_when_mp_is_short() {
+        let mut world = world();
+        set_mp(&mut world, 2);
+        assert!(!world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
+    }
+
+    // --- HP が変わった理由 ---
+
+    fn damage() -> MessageEffect {
+        MessageEffect::Damage {
+            unit: MEMBER,
+            amount: 10,
+        }
+    }
+
+    #[test]
+    fn decreased_hp_by_damage_is_damage() {
+        assert_eq!(
+            HpChangedReason::between(20, 10, damage()),
+            Some(HpChangedReason::Damage)
+        );
+    }
+
+    #[test]
+    fn increased_hp_by_damage_is_heal() {
+        assert_eq!(
+            HpChangedReason::between(10, 20, damage()),
+            Some(HpChangedReason::Heal)
+        );
+    }
+
+    #[test]
+    fn unchanged_hp_is_none() {
+        assert_eq!(HpChangedReason::between(10, 10, damage()), None);
+    }
+
+    #[test]
+    fn decrease_to_zero_by_damage_is_damage() {
+        assert_eq!(
+            HpChangedReason::between(10, 0, damage()),
+            Some(HpChangedReason::Damage)
+        );
     }
 }
