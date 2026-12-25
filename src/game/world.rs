@@ -106,7 +106,7 @@ impl World {
 
     /// `skill_id` に対応する `Skill` を返す
     pub(crate) fn skill(&self, skill_id: SkillId) -> &Skill {
-        &self.master.skill(skill_id)
+        self.master.skill(skill_id)
     }
 
     /// 通常攻撃に使う攻撃手段を引く（味方は装備した武器、敵は種族のデータから）
@@ -156,6 +156,13 @@ pub(crate) struct BattleState {
 }
 
 impl BattleState {
+    pub(crate) fn active_enemy_groups(&self) -> Vec<&EnemyGroup> {
+        self.enemy_groups
+            .iter()
+            .filter(|g| !g.is_terminated())
+            .collect()
+    }
+
     pub(crate) fn living_members(&self) -> impl Iterator<Item = &PartyMember> {
         self.party_members.iter().filter(|m| !m.is_dead)
     }

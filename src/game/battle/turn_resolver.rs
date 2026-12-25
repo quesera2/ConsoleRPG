@@ -177,3 +177,82 @@ impl<'a> TurnResolver<'a> {
             .expect("全滅しているグループには攻撃しない")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::battle::Selection;
+    use crate::game::enemies::create_enemy_groups;
+    use crate::game::party::create_party_data;
+    use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, create_skills};
+    use rand::SeedableRng;
+
+    /// ゆうしゃ（ID 1、INT 8）とけんじゃ（ID 2、INT 17）、スライム3体（グループ 0、WIS 2）
+    fn world() -> World {
+        World::new(create_party_data(), create_skills(), create_enemy_groups())
+    }
+
+    const HERO: PartyMemberId = PartyMemberId(1);
+    const SAGE: PartyMemberId = PartyMemberId(2);
+
+    /// 先頭の敵グループを狙う行動
+    fn action(actor: PartyMemberId, skill_id: SkillId) -> GameAction {
+        GameAction {
+            actor: actor.into(),
+            skill_id,
+            selection: Selection::EnemyGroup(EnemyGroupId(0)),
+        }
+    }
+
+    /// 1つの行動だけを解決して、積まれたイベントを返す
+    fn resolve_one(action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut resolver = TurnResolver::new(world(), &mut rng);
+        resolver.resolve_action(action);
+        resolver.battle_event_queue
+    }
+
+    fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message { text, .. } => Some(text.as_str()),
+                BattleEvent::PageBreak => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn normal_attack_message_uses_actor_name() {
+        let events = resolve_one(action(HERO, NORMAL_ATTACK_SKILL_ID), 0);
+        assert_eq!(texts(&events)[0], "ゆうしゃのこうげき！");
+    }
+
+    #[test]
+    fn fire_bolt_message_uses_actor_and_skill_name() {
+        let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), 0);
+        assert_eq!(texts(&events)[0], "けんじゃはファイアボルトをとなえた！");
+    }
+
+    #[test]
+    fn fire_bolt_deals_spell_damage_to_target() {
+        // けんじゃ（+3）からスライム（抵抗値 2）へは必ず効くので、2d6 のダメージがそのまま入る
+        // 命中判定ではないので、外れやクリティカルにならない
+        for seed in 0..100 {
+            let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), seed);
+            let damages: Vec<u32> = events
+                .iter()
+                .filter_map(|e| match e {
+                    BattleEvent::Message {
+                        effect: Some(MessageEffect::Damage { amount, .. }),
+                        ..
+                    } => Some(*amount),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(damages.len(), 1);
+            assert!((2..=12).contains(&damages[0]));
+            assert!(!texts(&events).contains(&"クリティカルヒット！"));
+        }
+    }
+}

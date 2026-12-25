@@ -1,5 +1,5 @@
 use crate::app::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
-use crate::app::{App, BattlePhase, MemberCommand, MemberCommandInputPhase, PartyCommand};
+use crate::app::{App, BattlePhase, CommandSelect, MemberCommand, PartyCommand};
 use crate::game::battle::BattleResult;
 use crate::game::enemies::{EnemyArt, EnemyGroup, EnemyId};
 use crate::game::skill::{Cost, Skill};
@@ -69,25 +69,21 @@ impl Widget for &App {
             buf,
         );
         match &self.battle_phase {
-            BattlePhase::PartyCommandSelect {
-                blink_timer,
-                cursor_position,
-            } => {
+            BattlePhase::PartyCommandSelect(party_select) => {
                 render_party_command(
-                    blink_timer.is_on().then_some(*cursor_position),
+                    party_select
+                        .blink_timer
+                        .is_on()
+                        .then_some(party_select.cursor_position),
                     bottom_area,
                     buf,
                 );
             }
-            BattlePhase::MemberCommandInput {
-                blink_timer,
-                selected_input_stack,
-                ..
-            } => {
-                let name = self
-                    .current_input_member()
-                    .map(|member_id| self.world.name(member_id.into()))
-                    .unwrap_or_default();
+            BattlePhase::MemberCommandInput(member_input) => {
+                let blink_timer = &member_input.blink_timer;
+                let selected_input_stack = &member_input.selected_input_stack;
+                let member_id = member_input.current_input_member(&self.world);
+                let name = self.world.name(member_id.into());
                 // 下に積まれた画面から順に重ねて描く。
                 // 一番上だけが操作中なので、カーソルを点滅させ、それ以外は点滅しないカーソルと一段暗い色で描く
                 let top_index = selected_input_stack.len().saturating_sub(1);
@@ -100,48 +96,35 @@ impl Widget for &App {
                     } else {
                         background_window_style(window_style)
                     };
-                    let cursor = |cursor_position: usize| {
-                        if is_top {
-                            blink_timer.is_on().then_some(cursor_position)
-                        } else {
-                            Some(cursor_position)
-                        }
+                    let cursor_position = phase.cursor_position();
+                    // ▶ を出す位置。一番上だけ点滅させ、消えている間は None
+                    let cursor = if is_top {
+                        blink_timer.is_on().then_some(cursor_position)
+                    } else {
+                        Some(cursor_position)
                     };
                     match phase {
-                        MemberCommandInputPhase::CommandSelect { cursor_position } => {
-                            left_width = render_member_command(
-                                &name,
-                                cursor(*cursor_position),
-                                style,
-                                bottom_area,
-                                buf,
-                            );
+                        CommandSelect::Command { .. } => {
+                            left_width =
+                                render_member_command(&name, cursor, style, bottom_area, buf);
                         }
-                        MemberCommandInputPhase::AttackEnemySelect {
-                            cursor_position, ..
-                        } => {
+                        CommandSelect::Enemy { .. } => {
                             render_enemy_list(
-                                &self.active_enemy_groups(),
-                                cursor(*cursor_position),
+                                &self.world.state.active_enemy_groups(),
+                                cursor,
                                 left_width,
                                 style,
                                 bottom_area,
                                 buf,
                             );
                         }
-                        MemberCommandInputPhase::SpellSelect {
-                            cursor_position,
-                            spell_list,
-                        } => {
+                        CommandSelect::Spell { spell_list, .. } => {
                             let current_mp = self
-                                .current_input_member()
-                                .and_then(|member_id| {
-                                    self.world
-                                        .state
-                                        .party_members
-                                        .iter()
-                                        .find(|member| member.id == member_id)
-                                })
+                                .world
+                                .state
+                                .party_members
+                                .iter()
+                                .find(|member| member.id == member_id)
                                 .map_or(0, |member| member.vitals.mp.current);
                             let spells: Vec<&Skill> = spell_list
                                 .iter()
@@ -149,8 +132,8 @@ impl Widget for &App {
                                 .collect();
                             left_width = render_spell_list(
                                 &spells,
-                                *cursor_position,
-                                cursor(*cursor_position),
+                                cursor_position,
+                                cursor,
                                 current_mp,
                                 style,
                                 bottom_area,
@@ -160,30 +143,29 @@ impl Widget for &App {
                     }
                 }
             }
-            BattlePhase::DisplayBattleMessage {
-                messages,
-                show_next,
-                blink_timer,
-                ..
-            } => {
+            BattlePhase::DisplayBattleMessage(display_message) => {
                 render_message(
-                    messages,
-                    *show_next && blink_timer.is_on(),
+                    &display_message.messages,
+                    display_message.show_next && display_message.blink_timer.is_on(),
                     bottom_area,
                     buf,
                 );
             }
-            BattlePhase::DisplayBattleResult {
-                battle_result,
-                blink_timer,
-            } => {
-                let message = match battle_result {
+            BattlePhase::DisplayBattleResult(display_result) => {
+                let message = match display_result.battle_result {
                     BattleResult::Win => "まもののむれをやっつけた！".to_string(),
                     BattleResult::Lose => "ぜんめつした…".to_string(),
                 };
 
-                render_message(&[message], blink_timer.is_on(), bottom_area, buf);
+                render_message(
+                    &[message],
+                    display_result.blink_timer.is_on(),
+                    bottom_area,
+                    buf,
+                );
             }
+            // 戦闘が終わったら、すぐにゲームを終了するので下部には何も描かない
+            BattlePhase::Finished => {}
         }
     }
 }
