@@ -68,8 +68,8 @@ impl<'a> TurnResolver<'a> {
         }
 
         for target_unit in target_units {
-            // スキルの対象範囲の場合は改行を入れる
-            if scope.is_multiple_taget() {
+            // スキルの対象範囲の場合は改ページを入れる
+            if scope.is_multiple_target() {
                 self.push_page_break_event();
             }
 
@@ -77,14 +77,14 @@ impl<'a> TurnResolver<'a> {
                 Effect::AttackMethod => {
                     let attack_method = self.world.attack_method(action.actor);
                     self.resolve_damage(
-                        action,
+                        action.actor,
                         target_unit,
                         attack_method.check,
                         attack_method.power,
                     );
                 }
                 Effect::Damage { check, power, .. } => {
-                    self.resolve_damage(action, target_unit, check, power)
+                    self.resolve_damage(action.actor, target_unit, check, power)
                 }
                 Effect::Heal { .. } => todo!("回復は未実装"),
             }
@@ -121,12 +121,11 @@ impl<'a> TurnResolver<'a> {
 
     fn resolve_damage(
         &mut self,
-        action: GameAction,
+        actor_unit: GameUnit,
         target_unit: GameUnit,
         check: Check,
         power: Power,
     ) {
-        let actor_unit = action.actor;
         let target_name = self.world.name(target_unit);
 
         let attack_result = attack(
@@ -195,6 +194,7 @@ impl<'a> TurnResolver<'a> {
             (TargetScope::SingleAlly, Selection::PartyMember(member_id)) => vec![member_id.into()],
             (TargetScope::SingleAlly, Selection::Enemy(enemy_id)) => vec![enemy_id.into()],
             (TargetScope::AllAllies, Selection::PartyAll)
+            | (TargetScope::OpponentGroup, Selection::PartyGroup)
             | (TargetScope::OpponentAll, Selection::PartyAll) => self
                 .world
                 .state
@@ -215,12 +215,6 @@ impl<'a> TurnResolver<'a> {
                 let target_group_id = self.choose_enemy_group_or_retarget(group_id);
                 vec![self.choose_minimum_hp_enemy(target_group_id).into()]
             }
-            (TargetScope::OpponentGroup, Selection::PartyGroup) => self
-                .world
-                .state
-                .living_members()
-                .map(|m| m.id.into())
-                .collect(),
             (TargetScope::OpponentGroup, Selection::EnemyGroup(group_id)) => {
                 let target_group_id = self.choose_enemy_group_or_retarget(group_id);
                 self.world
@@ -264,17 +258,10 @@ impl<'a> TurnResolver<'a> {
     fn choose_minimum_hp_enemy(&self, enemy_group_id: EnemyGroupId) -> EnemyId {
         self.world
             .state
-            .enemy_groups
-            .iter()
-            .find(|g| g.id == enemy_group_id)
-            .and_then(|g| {
-                g.enemies
-                    .iter()
-                    .filter(|e| !e.is_dead)
-                    .min_by_key(|e| e.vitals.hp.current)
-                    .map(|e| e.id)
-            })
-            .expect("全滅しているグループには攻撃しない")
+            .living_enemies_in_group(enemy_group_id)
+            .min_by_key(|e| e.vitals.hp.current)
+            .expect("有効なグループには、必ず生きている敵がいる")
+            .id
     }
 }
 
@@ -282,9 +269,11 @@ impl<'a> TurnResolver<'a> {
 mod tests {
     use super::*;
     use crate::game::battle::Selection;
-    use crate::game::enemies::create_one_enemy_group;
+    use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::create_party_data;
-    use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, create_skills};
+    use crate::game::skill::{
+        FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, THUNDER_WAVE_SKILL_ID, create_skills,
+    };
     use rand::SeedableRng;
 
     /// ゆうしゃ（ID 1、INT 8）とけんじゃ（ID 2、INT 17）、スライム3体（グループ 0、WIS 2）
@@ -308,12 +297,59 @@ mod tests {
         }
     }
 
+    /// スライム3体のグループを2つ（グループ ID 0・1、敵の ID は 0〜2 と 10〜12）
+    fn two_groups_world() -> World {
+        World::new(
+            create_party_data(),
+            create_skills(),
+            create_two_enemy_groups(),
+        )
+    }
+
+    /// 指定したグループを狙う行動
+    fn action_to_group(actor: PartyMemberId, skill_id: SkillId, group: u8) -> GameAction {
+        GameAction {
+            selection: Selection::EnemyGroup(EnemyGroupId(group)),
+            ..action(actor, skill_id)
+        }
+    }
+
+    fn enemy(id: u8) -> GameUnit {
+        EnemyId(id).into()
+    }
+
     /// 1つの行動だけを解決して、積まれたイベントを返す
     fn resolve_one(action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
+        resolve_in(world(), action, seed)
+    }
+
+    /// 指定した World で1つの行動だけを解決して、積まれたイベントを返す
+    fn resolve_in(world: World, action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
         let mut rng = StdRng::seed_from_u64(seed);
-        let mut resolver = TurnResolver::new(world(), &mut rng);
+        let mut resolver = TurnResolver::new(world, &mut rng);
         resolver.resolve_action(action);
         resolver.battle_event_queue
+    }
+
+    /// ダメージを受けた対象の一覧（イベントの順）
+    fn damaged_units(events: &VecDeque<BattleEvent>) -> Vec<GameUnit> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message {
+                    effect: Some(MessageEffect::Damage { unit, .. }),
+                    ..
+                } => Some(*unit),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn page_break_count(events: &VecDeque<BattleEvent>) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, BattleEvent::PageBreak))
+            .count()
     }
 
     fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
@@ -358,5 +394,113 @@ mod tests {
             assert!((2..=12).contains(&damages[0]));
             assert!(!texts(&events).contains(&"クリティカルヒット！"));
         }
+    }
+
+    #[test]
+    fn thunder_wave_hits_every_enemy_in_group() {
+        let events = resolve_one(action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        assert_eq!(damaged_units(&events), vec![enemy(0), enemy(1), enemy(2)]);
+    }
+
+    #[test]
+    fn thunder_wave_skips_defeated_enemy() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Defeat { unit: enemy(1) });
+
+        let events = resolve_in(world, action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        assert_eq!(damaged_units(&events), vec![enemy(0), enemy(2)]);
+    }
+
+    #[test]
+    fn group_spell_puts_page_break_before_each_target() {
+        let events = resolve_one(action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+
+        // 「となえた！」の直後に改ページ、対象3体の前に1回ずつ、最後には付かない
+        assert!(matches!(events[0], BattleEvent::Message { .. }));
+        assert!(matches!(events[1], BattleEvent::PageBreak));
+        assert_eq!(page_break_count(&events), 3);
+        assert!(matches!(events.back(), Some(BattleEvent::Message { .. })));
+    }
+
+    #[test]
+    fn single_target_spell_has_no_page_break() {
+        let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), 0);
+        assert_eq!(page_break_count(&events), 0);
+    }
+
+    #[test]
+    fn spell_without_enough_mp_stops_before_targets() {
+        let mut world = world();
+        // けんじゃの MP を 22 → 2 にして、サンダーウェイブ（MP 11）を唱えられなくする
+        world.state.apply(MessageEffect::PayCost {
+            unit: SAGE.into(),
+            cost: Cost::Mp(20),
+        });
+
+        let events = resolve_in(world, action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        assert_eq!(
+            texts(&events),
+            vec![
+                "けんじゃはサンダーウェイブをとなえた！",
+                "しかしＭＰがたりない。"
+            ]
+        );
+        assert_eq!(page_break_count(&events), 0);
+    }
+
+    #[test]
+    fn single_target_chooses_minimum_hp_enemy() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Damage {
+            unit: enemy(1),
+            amount: 5,
+        });
+
+        let events = resolve_in(world, action(SAGE, FIRE_BOLT_SKILL_ID), 0);
+        assert_eq!(damaged_units(&events), vec![enemy(1)]);
+    }
+
+    #[test]
+    fn single_target_retargets_when_group_is_terminated() {
+        // グループ 0 が全滅していたら、生き残っているグループ 1 の敵を狙う
+        for seed in 0..20 {
+            let mut world = two_groups_world();
+            for id in 0..3 {
+                world.state.apply(MessageEffect::Defeat { unit: enemy(id) });
+            }
+
+            let events = resolve_in(world, action_to_group(SAGE, FIRE_BOLT_SKILL_ID, 0), seed);
+            let damaged = damaged_units(&events);
+            assert_eq!(damaged.len(), 1);
+            assert!([enemy(10), enemy(11), enemy(12)].contains(&damaged[0]));
+        }
+    }
+
+    #[test]
+    fn group_spell_retargets_when_group_is_terminated() {
+        let mut world = two_groups_world();
+        for id in 0..3 {
+            world.state.apply(MessageEffect::Defeat { unit: enemy(id) });
+        }
+
+        let events = resolve_in(world, action_to_group(SAGE, THUNDER_WAVE_SKILL_ID, 0), 0);
+        assert_eq!(
+            damaged_units(&events),
+            vec![enemy(10), enemy(11), enemy(12)]
+        );
+    }
+
+    #[test]
+    fn group_spell_keeps_target_group_while_alive() {
+        // グループ 1 が生きていれば、グループ 0 には当たらない
+        let events = resolve_in(
+            two_groups_world(),
+            action_to_group(SAGE, THUNDER_WAVE_SKILL_ID, 1),
+            0,
+        );
+        assert_eq!(
+            damaged_units(&events),
+            vec![enemy(10), enemy(11), enemy(12)]
+        );
     }
 }

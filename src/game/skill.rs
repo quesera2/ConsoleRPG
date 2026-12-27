@@ -79,7 +79,7 @@ pub(crate) enum TargetScope {
 }
 
 impl TargetScope {
-    pub(super) fn is_multiple_taget(self) -> bool {
+    pub(super) fn is_multiple_target(self) -> bool {
         match self {
             TargetScope::Myself | TargetScope::SingleAlly | TargetScope::SingleOpponent => false,
             TargetScope::AllAllies | TargetScope::OpponentGroup | TargetScope::OpponentAll => true,
@@ -187,13 +187,39 @@ mod tests {
     }
 
     #[test]
-    fn format_ignores_unused_arguments() {
-        // 書式にない名前は渡しても使われない
-        let skill = skill_with_format(format!("{FORMAT_ACTOR_NAME}のこうげき！"));
+    fn format_replaces_every_placeholder() {
+        let skill = skill_with_format(format!(
+            "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
+        ));
+        assert_eq!(
+            skill.format_skill_message("けんじゃ"),
+            "けんじゃはテストのじゅもんをとなえた！"
+        );
+    }
+
+    #[test]
+    fn format_keeps_text_without_placeholder() {
+        // 置き換える印がない書式は、そのまま返る
+        let skill = skill_with_format("しかしなにもおこらなかった！".to_string());
         assert_eq!(
             skill.format_skill_message("ゆうしゃ"),
-            "ゆうしゃのこうげき！"
+            "しかしなにもおこらなかった！"
         );
+    }
+
+    #[test]
+    fn multiple_target_scopes() {
+        let cases = [
+            (TargetScope::Myself, false),
+            (TargetScope::SingleAlly, false),
+            (TargetScope::SingleOpponent, false),
+            (TargetScope::AllAllies, true),
+            (TargetScope::OpponentGroup, true),
+            (TargetScope::OpponentAll, true),
+        ];
+        for (scope, expected) in cases {
+            assert_eq!(scope.is_multiple_target(), expected, "{scope:?}");
+        }
     }
 
     #[test]

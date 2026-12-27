@@ -222,7 +222,7 @@ impl BattleState {
     ///
     /// # Panics
     ///
-    /// `生きている敵が存在しないグループ ID を指定した場合
+    /// 生きている敵が存在しないグループ ID を指定した場合
     /// 先に [BattleState::active_enemy_groups] でチェックすること
     pub(crate) fn living_enemies_in_group(
         &self,
@@ -626,5 +626,66 @@ mod tests {
             HpChangedReason::between(10, 0, damage()),
             Some(HpChangedReason::Damage)
         );
+    }
+
+    /// 生きている敵の ID 一覧（グループの並び順）
+    fn ids<'a>(enemies: impl Iterator<Item = &'a Enemy>) -> Vec<EnemyId> {
+        enemies.map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn living_enemies_skip_dead_enemies_in_every_group() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Defeat { unit: enemy(1) });
+
+        assert_eq!(
+            ids(world.state.living_enemies()),
+            vec![EnemyId(0), EnemyId(2)]
+        );
+    }
+
+    #[test]
+    fn living_enemies_in_group_returns_only_that_group() {
+        let world = world();
+
+        assert_eq!(
+            ids(world.state.living_enemies_in_group(EnemyGroupId(0))),
+            vec![EnemyId(0), EnemyId(1)]
+        );
+        assert_eq!(
+            ids(world.state.living_enemies_in_group(EnemyGroupId(1))),
+            vec![EnemyId(2)]
+        );
+    }
+
+    #[test]
+    fn living_enemies_in_group_skips_dead_enemies() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Defeat { unit: enemy(0) });
+
+        assert_eq!(
+            ids(world.state.living_enemies_in_group(EnemyGroupId(0))),
+            vec![EnemyId(1)]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "生きている敵がいるグループの ID を指定すること")]
+    fn living_enemies_in_group_panics_for_terminated_group() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Defeat { unit: enemy(2) });
+
+        let _ = world.state.living_enemies_in_group(EnemyGroupId(1));
+    }
+
+    #[test]
+    fn active_enemy_groups_skip_terminated_group() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Defeat { unit: enemy(0) });
+        world.state.apply(MessageEffect::Defeat { unit: enemy(1) });
+
+        let group_ids: Vec<EnemyGroupId> =
+            world.state.active_enemy_groups().map(|g| g.id).collect();
+        assert_eq!(group_ids, vec![EnemyGroupId(1)]);
     }
 }
