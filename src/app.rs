@@ -456,7 +456,7 @@ impl MemberCommandInput {
         input: GameInput,
     ) -> Option<BattlePhase> {
         let mut new_cursor_position = cursor_position;
-        let groups = world.state.active_enemy_groups();
+        let groups: Vec<&EnemyGroup> = world.state.active_enemy_groups().collect();
         debug_assert!(!groups.is_empty(), "敵選択時、必ず１グループ以上存在する");
         match input {
             GameInput::Up => new_cursor_position = cursor_position.saturating_sub(1),

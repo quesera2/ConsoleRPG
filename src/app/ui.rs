@@ -119,7 +119,7 @@ impl Widget for &App {
                         }
                         CommandSelect::Enemy { .. } => {
                             render_enemy_list(
-                                &self.world.state.active_enemy_groups(),
+                                &self.world.state.active_enemy_groups().collect::<Vec<_>>(),
                                 cursor,
                                 left_width,
                                 style,

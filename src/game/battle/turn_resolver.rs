@@ -2,10 +2,11 @@ use crate::game::battle::rule::{AttackResult, attack, choose_target, initiative}
 use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_result};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
-use crate::game::skill::{Check, Cost, Effect, Power, SkillId};
+use crate::game::skill::{Check, Cost, Effect, Power, SkillId, TargetScope};
 use crate::game::status::Status;
 use crate::game::world::{GameUnit, MessageEffect, Side, World};
 use rand::rngs::StdRng;
+use rand::seq::IteratorRandom;
 use std::collections::VecDeque;
 
 /// 1ターン分の行動を解決する作業場
@@ -56,27 +57,46 @@ impl<'a> TurnResolver<'a> {
 
     pub(super) fn resolve_action(&mut self, action: GameAction) {
         let skill = self.world.master.skill(action.skill_id);
-        match skill.effect {
-            Effect::AttackMethod => {
-                let attack_method = self.world.attack_method(action.actor);
-                self.resolve_damage(action, attack_method.check, attack_method.power);
+        let effect = skill.effect;
+        let scope = skill.target;
+
+        // ターゲットを決める
+        let target_units = self.find_targets(action);
+
+        if !self.push_action_message(action.skill_id, action.actor) {
+            return;
+        }
+
+        for target_unit in target_units {
+            // スキルの対象範囲の場合は改行を入れる
+            if scope.is_multiple_taget() {
+                self.push_page_break_event();
             }
-            Effect::Damage { check, power, .. } => self.resolve_damage(action, check, power),
-            Effect::Heal { .. } => todo!("回復は未実装"),
+
+            match effect {
+                Effect::AttackMethod => {
+                    let attack_method = self.world.attack_method(action.actor);
+                    self.resolve_damage(
+                        action,
+                        target_unit,
+                        attack_method.check,
+                        attack_method.power,
+                    );
+                }
+                Effect::Damage { check, power, .. } => {
+                    self.resolve_damage(action, target_unit, check, power)
+                }
+                Effect::Heal { .. } => todo!("回復は未実装"),
+            }
         }
     }
 
     /// スキル実行時のメッセージを組み立てる
     /// スキル実行が不可能な場合は false を返却する
     #[must_use]
-    fn push_action_message(
-        &mut self,
-        skill_id: SkillId,
-        actor: GameUnit,
-        target: GameUnit,
-    ) -> bool {
+    fn push_action_message(&mut self, skill_id: SkillId, actor: GameUnit) -> bool {
         let skill = self.world.master.skill(skill_id);
-        let message = skill.format_skill_message(&self.world.name(actor), &self.world.name(target));
+        let message = skill.format_skill_message(&self.world.name(actor));
         if let Some(cost) = skill.cost {
             if self.world.can_use_skill(actor, skill_id) {
                 self.push_message_event(
@@ -99,19 +119,15 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
-    fn resolve_damage(&mut self, action: GameAction, check: Check, power: Power) {
+    fn resolve_damage(
+        &mut self,
+        action: GameAction,
+        target_unit: GameUnit,
+        check: Check,
+        power: Power,
+    ) {
         let actor_unit = action.actor;
-
-        // ターゲットを決める、指定したグループの中で一番体力が低い敵を狙う
-        // TODO: グループ攻撃・全体攻撃をどうするか？（skill.targetを使って判定するように修正する）
-        // TODO: コマンド入力時点で敵グループが全滅している場合はどうするか？（PTがいないので考慮不要）
-        let target_unit = self.find_defender_unit(action.selection);
         let target_name = self.world.name(target_unit);
-
-        // TODO: ターゲットの仕組みを直したら、これをresolve_actionに移動する
-        if !self.push_action_message(action.skill_id, action.actor, target_unit) {
-            return;
-        }
 
         let attack_result = attack(
             self.world.state.status(actor_unit),
@@ -170,14 +186,70 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
+    /// スキルの選択範囲と `action` の選択範囲の組み合わせから、実際に影響が及ぶ範囲を返す
     #[must_use]
-    fn find_defender_unit(&mut self, selection: Selection) -> GameUnit {
-        match selection {
-            Selection::PartyGroup => self.choose_living_member().into(),
-            Selection::EnemyGroup(enemy_group_id) => {
-                self.choose_minimum_hp_enemy(enemy_group_id).into()
+    fn find_targets(&mut self, action: GameAction) -> Vec<GameUnit> {
+        let skill = self.world.master.skill(action.skill_id);
+        match (skill.target, action.selection) {
+            (TargetScope::Myself, _) => vec![action.actor],
+            (TargetScope::SingleAlly, Selection::PartyMember(member_id)) => vec![member_id.into()],
+            (TargetScope::SingleAlly, Selection::Enemy(enemy_id)) => vec![enemy_id.into()],
+            (TargetScope::AllAllies, Selection::PartyAll)
+            | (TargetScope::OpponentAll, Selection::PartyAll) => self
+                .world
+                .state
+                .living_members()
+                .map(|m| m.id.into())
+                .collect(),
+            (TargetScope::AllAllies, Selection::EnemyAll)
+            | (TargetScope::OpponentAll, Selection::EnemyAll) => self
+                .world
+                .state
+                .living_enemies()
+                .map(|e| e.id.into())
+                .collect(),
+            (TargetScope::SingleOpponent, Selection::PartyGroup) => {
+                vec![self.choose_living_member().into()]
             }
-            Selection::EnemyAll => todo!("敵全体選択は未実装"),
+            (TargetScope::SingleOpponent, Selection::EnemyGroup(group_id)) => {
+                let target_group_id = self.choose_enemy_group_or_retarget(group_id);
+                vec![self.choose_minimum_hp_enemy(target_group_id).into()]
+            }
+            (TargetScope::OpponentGroup, Selection::PartyGroup) => self
+                .world
+                .state
+                .living_members()
+                .map(|m| m.id.into())
+                .collect(),
+            (TargetScope::OpponentGroup, Selection::EnemyGroup(group_id)) => {
+                let target_group_id = self.choose_enemy_group_or_retarget(group_id);
+                self.world
+                    .state
+                    .living_enemies_in_group(target_group_id)
+                    .map(|e| e.id.into())
+                    .collect()
+            }
+            (scope, selection) => unreachable!("{scope:?} と {selection:?} は不正な組み合わせです"),
+        }
+    }
+
+    /// もし対象の `group_id` が全滅していた場合、他のターゲットを再選択する
+    #[must_use]
+    fn choose_enemy_group_or_retarget(&mut self, group_id: EnemyGroupId) -> EnemyGroupId {
+        if self
+            .world
+            .state
+            .active_enemy_groups()
+            .any(|g| g.id == group_id)
+        {
+            group_id
+        } else {
+            self.world
+                .state
+                .active_enemy_groups()
+                .choose(self.rng)
+                .expect("必ず１グループ以上生き残っている")
+                .id
         }
     }
 

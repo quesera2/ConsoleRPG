@@ -1,7 +1,8 @@
 mod rule;
 mod turn_resolver;
 
-use crate::game::enemies::EnemyGroupId;
+use crate::game::enemies::{EnemyGroupId, EnemyId};
+use crate::game::party::PartyMemberId;
 use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
 use crate::game::world::{GameUnit, MessageEffect, World};
 use rand::rngs::StdRng;
@@ -9,10 +10,16 @@ use std::collections::VecDeque;
 use turn_resolver::TurnResolver;
 
 /// 選択した対象を示す
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub(crate) enum Selection {
-    /// 味方グループ（味方全体は１グループとして扱う）
+    /// 味方ひとり（味方専用）
+    PartyMember(PartyMemberId),
+    /// 味方グループ（敵専用：味方全体は１グループとして扱う）
     PartyGroup,
+    /// 味方全体
+    PartyAll,
+    /// 敵ひとり（敵専用）
+    Enemy(EnemyId),
     /// 敵グループ
     EnemyGroup(EnemyGroupId),
     /// 敵全体

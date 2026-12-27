@@ -1,4 +1,4 @@
-use crate::game::enemies::{Enemy, EnemyGroup, EnemyId};
+use crate::game::enemies::{Enemy, EnemyGroup, EnemyGroupId, EnemyId};
 use crate::game::party::{PartyData, PartyMember, PartyMemberId};
 use crate::game::skill::{AttackMethod, Cost, Skill, SkillId};
 use crate::game::status::{Pool, Status, Vitals};
@@ -206,15 +206,36 @@ pub(crate) struct BattleState {
 }
 
 impl BattleState {
-    pub(crate) fn active_enemy_groups(&self) -> Vec<&EnemyGroup> {
-        self.enemy_groups
-            .iter()
-            .filter(|g| !g.is_terminated())
-            .collect()
+    pub(crate) fn active_enemy_groups(&self) -> impl Iterator<Item = &EnemyGroup> {
+        self.enemy_groups.iter().filter(|g| !g.is_terminated())
     }
 
     pub(crate) fn living_members(&self) -> impl Iterator<Item = &PartyMember> {
         self.party_members.iter().filter(|m| !m.is_dead)
+    }
+
+    pub(crate) fn living_enemies(&self) -> impl Iterator<Item = &Enemy> {
+        self.enemies().filter(|m| !m.is_dead)
+    }
+
+    /// `enemy_group_id` に指定した敵グループのうち生きている敵を返す
+    ///
+    /// # Panics
+    ///
+    /// `生きている敵が存在しないグループ ID を指定した場合
+    /// 先に [BattleState::active_enemy_groups] でチェックすること
+    pub(crate) fn living_enemies_in_group(
+        &self,
+        enemy_group_id: EnemyGroupId,
+    ) -> impl Iterator<Item = &Enemy> {
+        debug_assert!(
+            self.active_enemy_groups().any(|g| g.id == enemy_group_id),
+            "生きている敵がいるグループの ID を指定すること"
+        );
+
+        self.active_enemy_groups()
+            .filter(move |g| g.id == enemy_group_id)
+            .flat_map(|g| g.enemies.iter().filter(|e| !e.is_dead))
     }
 
     pub(crate) fn has_critical_member(&self) -> bool {

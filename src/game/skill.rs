@@ -8,7 +8,6 @@ pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
 pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(3);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
-const FORMAT_TARGET_NAME: &str = "{target_name}";
 const FORMAT_SKILL_NAME: &str = "{skill_name}";
 
 pub(crate) fn create_skills() -> Vec<Skill> {
@@ -77,6 +76,15 @@ pub(crate) enum TargetScope {
     OpponentGroup,
     /// 敵全体が対象
     OpponentAll,
+}
+
+impl TargetScope {
+    pub(super) fn is_multiple_taget(self) -> bool {
+        match self {
+            TargetScope::Myself | TargetScope::SingleAlly | TargetScope::SingleOpponent => false,
+            TargetScope::AllAllies | TargetScope::OpponentGroup | TargetScope::OpponentAll => true,
+        }
+    }
 }
 
 /// 判定方法
@@ -154,10 +162,9 @@ pub(crate) struct Skill {
 }
 
 impl Skill {
-    pub(super) fn format_skill_message(&self, actor_name: &str, target_name: &str) -> String {
+    pub(super) fn format_skill_message(&self, actor_name: &str) -> String {
         self.message_format
             .replace(FORMAT_ACTOR_NAME, actor_name)
-            .replace(FORMAT_TARGET_NAME, target_name)
             .replace(FORMAT_SKILL_NAME, self.name.as_str())
     }
 }
@@ -180,22 +187,11 @@ mod tests {
     }
 
     #[test]
-    fn format_replaces_every_placeholder() {
-        let skill = skill_with_format(format!(
-            "{FORMAT_ACTOR_NAME}は{FORMAT_TARGET_NAME}に{FORMAT_SKILL_NAME}をとなえた！"
-        ));
-        assert_eq!(
-            skill.format_skill_message("けんじゃ", "スライムＡ"),
-            "けんじゃはスライムＡにテストのじゅもんをとなえた！"
-        );
-    }
-
-    #[test]
     fn format_ignores_unused_arguments() {
         // 書式にない名前は渡しても使われない
         let skill = skill_with_format(format!("{FORMAT_ACTOR_NAME}のこうげき！"));
         assert_eq!(
-            skill.format_skill_message("ゆうしゃ", "スライムＡ"),
+            skill.format_skill_message("ゆうしゃ"),
             "ゆうしゃのこうげき！"
         );
     }
@@ -204,7 +200,7 @@ mod tests {
     fn format_replaces_same_placeholder_twice() {
         let skill = skill_with_format(format!("{FORMAT_ACTOR_NAME}！{FORMAT_ACTOR_NAME}！"));
         assert_eq!(
-            skill.format_skill_message("ゆうしゃ", ""),
+            skill.format_skill_message("ゆうしゃ"),
             "ゆうしゃ！ゆうしゃ！"
         );
     }
