@@ -319,6 +319,10 @@ impl MemberCommandInput {
             CommandSelect::Command { cursor_position } => {
                 self.handle_command_select(world, cursor_position, input)
             }
+            CommandSelect::PartyMember {
+                cursor_position,
+                skill_id,
+            } => self.handle_member_select(world, rng, cursor_position, skill_id, input),
             CommandSelect::Enemy {
                 cursor_position,
                 skill_id,
@@ -424,7 +428,10 @@ impl MemberCommandInput {
                     TargetScope::Myself | TargetScope::AllAllies => {
                         todo!("この辺も未実装")
                     }
-                    TargetScope::SingleAlly => todo!("味方選択は未実装"),
+                    TargetScope::SingleAlly => self.push_command(CommandSelect::PartyMember {
+                        cursor_position: 0,
+                        skill_id: spell.id,
+                    }),
                     TargetScope::SingleOpponent | TargetScope::OpponentGroup => {
                         self.push_command(CommandSelect::Enemy {
                             cursor_position: 0,
@@ -464,6 +471,41 @@ impl MemberCommandInput {
             GameInput::Confirm => {
                 let group = groups.get(cursor_position)?;
                 return self.confirm_action(world, rng, skill_id, Selection::EnemyGroup(group.id));
+            }
+            GameInput::Cancel => {
+                self.pop_command();
+            }
+            GameInput::Left | GameInput::Right => {}
+        }
+        if new_cursor_position != cursor_position {
+            self.update_cursor_position(new_cursor_position);
+        }
+        None
+    }
+
+    /// 味方選択
+    fn handle_member_select(
+        &mut self,
+        world: &World,
+        rng: &mut StdRng,
+        cursor_position: usize,
+        skill_id: SkillId,
+        input: GameInput,
+    ) -> Option<BattlePhase> {
+        let mut new_cursor_position = cursor_position;
+        let members = &world.state.party_members;
+        debug_assert!(!members.is_empty(), "味方選択時、かならず一人以上存在する");
+        match input {
+            GameInput::Up => new_cursor_position = cursor_position.saturating_sub(1),
+            GameInput::Down => new_cursor_position = (cursor_position + 1).min(members.len() - 1),
+            GameInput::Confirm => {
+                let member = members.get(cursor_position)?;
+                return self.confirm_action(
+                    world,
+                    rng,
+                    skill_id,
+                    Selection::PartyMember(member.id),
+                );
             }
             GameInput::Cancel => {
                 self.pop_command();
@@ -532,8 +574,10 @@ impl DisplayBattleMessage {
             INITIAL_MESSAGE_INTERVAL
         } else {
             match self.pending_events.front() {
-                Some(BattleEvent::Message { .. }) | None => MESSAGE_INTERVAL,
-                Some(BattleEvent::PageBreak) => PAGE_BREAK_INTERVAL,
+                Some(BattleEvent::Message { .. }) | Some(BattleEvent::ClearDetails) | None => {
+                    MESSAGE_INTERVAL
+                }
+                Some(BattleEvent::ClearAll) => PAGE_BREAK_INTERVAL,
             }
         };
         if self.show_next || now.duration_since(self.last_shown_at) <= wait_time {
@@ -545,7 +589,12 @@ impl DisplayBattleMessage {
                 self.last_shown_at = now;
                 effect
             }
-            Some(BattleEvent::PageBreak) => {
+            Some(BattleEvent::ClearDetails) => {
+                self.messages.truncate(1);
+                self.last_shown_at = now;
+                None
+            }
+            Some(BattleEvent::ClearAll) => {
                 self.messages.clear();
                 self.last_shown_at = now;
                 None
@@ -620,6 +669,10 @@ enum CommandSelect {
     Command {
         cursor_position: usize,
     },
+    PartyMember {
+        cursor_position: usize,
+        skill_id: SkillId,
+    },
     Enemy {
         cursor_position: usize,
         skill_id: SkillId,
@@ -638,6 +691,9 @@ impl CommandSelect {
     fn cursor_position(&self) -> usize {
         match self {
             CommandSelect::Command { cursor_position }
+            | CommandSelect::PartyMember {
+                cursor_position, ..
+            }
             | CommandSelect::Enemy {
                 cursor_position, ..
             }
@@ -650,6 +706,9 @@ impl CommandSelect {
     fn cursor_position_mut(&mut self) -> &mut usize {
         match self {
             CommandSelect::Command { cursor_position }
+            | CommandSelect::PartyMember {
+                cursor_position, ..
+            }
             | CommandSelect::Enemy {
                 cursor_position, ..
             }
@@ -943,12 +1002,19 @@ mod tests {
     }
 
     #[test]
-    fn magic_without_learned_spells_opens_empty_list() {
-        // 1人目（ゆうしゃ）は呪文を覚えていない
-        let mut app = member_command_app(vec![command_select(MAGIC_POSITION)], vec![]);
-        assert!(learned_spells(&app, 0).is_empty());
+    fn empty_spell_list_ignores_down_and_confirm() {
+        // いまは呪文を覚えていないメンバーがいないので、空の呪文一覧を直接積んで確かめる
+        let mut app = member_command_app(
+            vec![
+                command_select(MAGIC_POSITION),
+                CommandSelect::Spell {
+                    cursor_position: 0,
+                    spell_list: vec![],
+                },
+            ],
+            vec![],
+        );
 
-        app.handle_input(Some(Input::Game(GameInput::Confirm)));
         // 空の一覧で下キーを押しても panic せず、カーソルは動かない
         app.handle_input(Some(Input::Game(GameInput::Down)));
         // 選べる呪文がないので、決定しても何も起きない
@@ -1029,20 +1095,48 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_in_spell_select_stay_when_no_row() {
-        // けんじゃの呪文は1行に収まっているので、上下には動かない
+    fn up_and_down_in_spell_select_move_between_rows() {
         let app = test_app();
-        assert!(learned_spells(&app, 1).len() <= SPELL_COLUMNS);
+        assert!(
+            learned_spells(&app, 1).len() > SPELL_COLUMNS,
+            "けんじゃの呪文は2段目まである"
+        );
         let mut app = sage_app(vec![
             command_select(MAGIC_POSITION),
-            sage_spell_select(&app, 1),
+            sage_spell_select(&app, 0),
         ]);
 
+        // 下の段の同じ列へ動き、上で戻る
         app.handle_input(Some(Input::Game(GameInput::Down)));
-        assert_eq!(spell_cursor(&app), 1);
+        assert_eq!(spell_cursor(&app), SPELL_COLUMNS);
 
         app.handle_input(Some(Input::Game(GameInput::Up)));
-        assert_eq!(spell_cursor(&app), 1);
+        assert_eq!(spell_cursor(&app), 0);
+    }
+
+    #[test]
+    fn up_and_down_in_spell_select_stay_when_no_row() {
+        let base = test_app();
+        let last = learned_spells(&base, 1)
+            .len()
+            .checked_sub(1)
+            .expect("けんじゃは呪文を覚えている");
+
+        // 1段目の上には何もないので、上には動かない
+        let mut app = sage_app(vec![
+            command_select(MAGIC_POSITION),
+            sage_spell_select(&base, 0),
+        ]);
+        app.handle_input(Some(Input::Game(GameInput::Up)));
+        assert_eq!(spell_cursor(&app), 0);
+
+        // 最後の呪文の下には何もないので、下には動かない
+        let mut app = sage_app(vec![
+            command_select(MAGIC_POSITION),
+            sage_spell_select(&base, last),
+        ]);
+        app.handle_input(Some(Input::Game(GameInput::Down)));
+        assert_eq!(spell_cursor(&app), last);
     }
 
     #[test]
@@ -1124,6 +1218,131 @@ mod tests {
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
         // けんじゃは最後のメンバーなので、ターンの解決へ進む
+        assert!(matches!(
+            app.battle_phase,
+            BattlePhase::DisplayBattleMessage { .. }
+        ));
+    }
+
+    // --- 味方選択 ---
+
+    /// index 番目のメンバーが覚えている、味方ひとりを対象にする呪文（キュアウーンズ）の、一覧での位置と ID
+    fn single_ally_spell(app: &App, index: usize) -> (usize, SkillId) {
+        learned_spells(app, index)
+            .into_iter()
+            .enumerate()
+            .find(|&(_, id)| matches!(app.world.skill(id).target, TargetScope::SingleAlly))
+            .expect("味方ひとりを対象にする呪文を覚えている")
+    }
+
+    /// index 番目のメンバーが、味方ひとりを対象にする呪文を選んで味方選択を開いたところ
+    fn member_select(app: &App, index: usize, cursor_position: usize) -> Vec<CommandSelect> {
+        let (spell_position, skill_id) = single_ally_spell(app, index);
+        vec![
+            command_select(MAGIC_POSITION),
+            CommandSelect::Spell {
+                cursor_position: spell_position,
+                spell_list: learned_spells(app, index),
+            },
+            CommandSelect::PartyMember {
+                cursor_position,
+                skill_id,
+            },
+        ]
+    }
+
+    #[test]
+    fn confirm_single_ally_spell_pushes_member_select_with_spell() {
+        let app = test_app();
+        let (spell_position, skill_id) = single_ally_spell(&app, 1);
+        let spell_select = sage_spell_select(&app, spell_position);
+        let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
+
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+
+        let (input_stack, _) = member_input(&app);
+        // 呪文一覧の上に、選んだ呪文を持った味方選択が積まれる
+        assert_eq!(
+            input_stack,
+            &vec![
+                command_select(MAGIC_POSITION),
+                spell_select,
+                CommandSelect::PartyMember {
+                    cursor_position: 0,
+                    skill_id,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn up_and_down_in_member_select_stay_within_party() {
+        let base = test_app();
+        let last = base.world.state.party_members.len() - 1;
+        assert!(last >= 1, "味方は2人以上いる");
+        let mut app = sage_app(member_select(&base, 1, 0));
+
+        // 先頭より上には動かない
+        app.handle_input(Some(Input::Game(GameInput::Up)));
+        assert_eq!(member_input(&app).0, &member_select(&base, 1, 0));
+
+        // 1つ下へ動く
+        app.handle_input(Some(Input::Game(GameInput::Down)));
+        assert_eq!(member_input(&app).0, &member_select(&base, 1, 1));
+
+        // 最後の味方より下には動かない
+        for _ in 0..=last {
+            app.handle_input(Some(Input::Game(GameInput::Down)));
+        }
+        assert_eq!(member_input(&app).0, &member_select(&base, 1, last));
+    }
+
+    #[test]
+    fn confirm_in_member_select_pushes_action_with_selected_member() {
+        // 1人目（ゆうしゃ）が、キュアウーンズの対象に2人目（けんじゃ）を選ぶ
+        let app = test_app();
+        let (_, skill_id) = single_ally_spell(&app, 0);
+        let first = member_id(&app, 0);
+        let target = member_id(&app, 1);
+        let mut app = member_command_app(member_select(&app, 0, 1), vec![]);
+
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+
+        let (input_stack, selected_commands) = member_input(&app);
+        // 次のメンバーはコマンド選択だけのスタックから始まる
+        assert_eq!(input_stack, &vec![command_select(0)]);
+        assert_eq!(selected_commands.len(), 1);
+        assert_eq!(selected_commands[0].actor, GameUnit::from(first));
+        assert_eq!(selected_commands[0].skill_id, skill_id);
+        assert!(matches!(
+            selected_commands[0].selection,
+            Selection::PartyMember(id) if id == target
+        ));
+        assert_eq!(current_input_member(&app), Some(target));
+    }
+
+    #[test]
+    fn cancel_in_member_select_returns_to_spell_select() {
+        let app = test_app();
+        let stack = member_select(&app, 1, 1);
+        let mut app = sage_app(stack.clone());
+
+        app.handle_input(Some(Input::Game(GameInput::Cancel)));
+
+        let (input_stack, selected_commands) = member_input(&app);
+        // 味方選択だけが取り除かれ、呪文一覧にカーソル位置もそのままで戻る
+        assert_eq!(input_stack, &stack[..2].to_vec());
+        assert_eq!(selected_commands.len(), 1);
+    }
+
+    #[test]
+    fn confirm_in_member_select_by_last_member_moves_to_display_message() {
+        let app = test_app();
+        let mut app = sage_app(member_select(&app, 1, 0));
+
+        app.handle_input(Some(Input::Game(GameInput::Confirm)));
+
+        // けんじゃは最後のメンバーなので、回復を含むターンの解決へ進む
         assert!(matches!(
             app.battle_phase,
             BattlePhase::DisplayBattleMessage { .. }
@@ -1391,7 +1610,7 @@ mod tests {
     fn update_clears_lines_on_page_break() {
         let (mut app, base) = display_message_app(
             vec![
-                BattleEvent::PageBreak,
+                BattleEvent::ClearAll,
                 BattleEvent::Message {
                     text: "次のページ".to_string(),
                     effect: None,
@@ -1411,6 +1630,45 @@ mod tests {
         // 改ページ後の1行目は、改ページの時刻から1行目用の待ち時間で出る
         app.update(cleared_at + INITIAL_MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0, vec!["次のページ"]);
+    }
+
+    #[test]
+    fn update_keeps_first_line_on_clear_details() {
+        let (mut app, base) = display_message_app(
+            vec![
+                BattleEvent::ClearDetails,
+                BattleEvent::Message {
+                    text: "2体目".to_string(),
+                    effect: None,
+                },
+            ],
+            vec!["となえた！", "1体目"],
+        );
+
+        // 詳細を消すのは、ふつうの行と同じ待ち時間が過ぎてから
+        app.update(base + MESSAGE_INTERVAL);
+        assert_eq!(shown(&app).0, vec!["となえた！", "1体目"]);
+
+        let cleared_at = base + MESSAGE_INTERVAL + ONE_MS;
+        app.update(cleared_at);
+        assert_eq!(shown(&app).0, vec!["となえた！"]);
+
+        // 1行目が残っているので、次の行は2行目以降と同じ待ち時間で出る
+        app.update(cleared_at + MESSAGE_INTERVAL);
+        assert_eq!(shown(&app).0, vec!["となえた！"]);
+
+        app.update(cleared_at + MESSAGE_INTERVAL + ONE_MS);
+        assert_eq!(shown(&app).0, vec!["となえた！", "2体目"]);
+    }
+
+    #[test]
+    fn update_clear_details_keeps_single_line() {
+        // 「となえた！」の直後（最初の対象の前）は、消す詳細がまだない
+        let (mut app, base) =
+            display_message_app(vec![BattleEvent::ClearDetails], vec!["となえた！"]);
+
+        app.update(base + MESSAGE_INTERVAL + ONE_MS);
+        assert_eq!(shown(&app).0, vec!["となえた！"]);
     }
 
     #[test]

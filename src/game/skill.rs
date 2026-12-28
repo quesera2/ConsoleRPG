@@ -6,6 +6,8 @@ pub(crate) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
 pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
 /// サンダーウェイブのスキル ID
 pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(3);
+/// キュアウーンズのスキル ID
+pub(super) const CURE_WOUNDS_SKILL_ID: SkillId = SkillId(4);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_SKILL_NAME: &str = "{skill_name}";
@@ -52,6 +54,21 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     count: 2,
                 },
                 element: DamageKind::Lightning,
+            },
+            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+        },
+        Skill {
+            id: CURE_WOUNDS_SKILL_ID,
+            name: "キュアウーンズ".to_string(),
+            description: "みかたひとりの\nきずを　すこし\nちりょうする".to_string(),
+            cost: Some(Cost::Mp(8)),
+            target: TargetScope::SingleAlly,
+            effect: Effect::Heal {
+                power: Power {
+                    flat: 5,
+                    dice: D6,
+                    count: 1,
+                },
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
         },

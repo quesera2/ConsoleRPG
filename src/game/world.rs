@@ -44,6 +44,8 @@ impl From<EnemyId> for GameUnit {
 pub(crate) enum MessageEffect {
     /// ダメージ
     Damage { unit: GameUnit, amount: u32 },
+    /// 回復
+    Heal { unit: GameUnit, amount: u32 },
     /// 撃破
     Defeat { unit: GameUnit },
     /// コストの支払い
@@ -54,6 +56,7 @@ impl MessageEffect {
     pub(crate) fn target(&self) -> GameUnit {
         match self {
             MessageEffect::Damage { unit, .. }
+            | MessageEffect::Heal { unit, .. }
             | MessageEffect::Defeat { unit }
             | MessageEffect::PayCost { unit, .. } => *unit,
         }
@@ -74,7 +77,7 @@ impl HpChangedReason {
         effect: MessageEffect,
     ) -> Option<HpChangedReason> {
         match effect {
-            MessageEffect::Damage { .. } => {
+            MessageEffect::Damage { .. } | MessageEffect::Heal { .. } => {
                 if after < previous {
                     Some(HpChangedReason::Damage)
                 } else if after > previous {
@@ -277,6 +280,11 @@ impl BattleState {
             MessageEffect::Damage { unit, amount } => {
                 if let Some(vitals) = self.vitals_mut(unit) {
                     vitals.hp = vitals.hp.decrease(amount);
+                }
+            }
+            MessageEffect::Heal { unit, amount } => {
+                if let Some(vitals) = self.vitals_mut(unit) {
+                    vitals.hp = vitals.hp.increase(amount);
                 }
             }
             MessageEffect::Defeat { unit } => match unit {
@@ -511,6 +519,38 @@ mod tests {
     }
 
     #[test]
+    fn heal_to_party_member_increases_hp() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Damage {
+            unit: MEMBER,
+            amount: 10,
+        });
+
+        world.state.apply(MessageEffect::Heal {
+            unit: MEMBER,
+            amount: 4,
+        });
+
+        assert_eq!(world.state.hp(MEMBER).current, 24);
+    }
+
+    #[test]
+    fn heal_stops_at_max_hp() {
+        let mut world = world();
+        world.state.apply(MessageEffect::Damage {
+            unit: MEMBER,
+            amount: 3,
+        });
+
+        world.state.apply(MessageEffect::Heal {
+            unit: MEMBER,
+            amount: 10,
+        });
+
+        assert_eq!(world.state.hp(MEMBER).current, 30);
+    }
+
+    #[test]
     fn defeat_marks_party_member_dead() {
         let mut world = world();
         let effect = MessageEffect::Defeat { unit: MEMBER };
@@ -626,6 +666,27 @@ mod tests {
             HpChangedReason::between(10, 0, damage()),
             Some(HpChangedReason::Damage)
         );
+    }
+
+    fn heal() -> MessageEffect {
+        MessageEffect::Heal {
+            unit: MEMBER,
+            amount: 10,
+        }
+    }
+
+    #[test]
+    fn increased_hp_by_heal_is_heal() {
+        assert_eq!(
+            HpChangedReason::between(10, 20, heal()),
+            Some(HpChangedReason::Heal)
+        );
+    }
+
+    #[test]
+    fn heal_at_full_hp_is_none() {
+        // 満タンのときは HP が変わらないので、ゲージのアニメーションも起きない
+        assert_eq!(HpChangedReason::between(30, 30, heal()), None);
     }
 
     /// 生きている敵の ID 一覧（グループの並び順）

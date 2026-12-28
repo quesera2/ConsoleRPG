@@ -1,4 +1,4 @@
-use crate::game::battle::rule::{AttackResult, attack, choose_target, initiative};
+use crate::game::battle::rule::{AttackResult, attack, choose_target, heal, initiative};
 use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_result};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
@@ -38,8 +38,12 @@ impl<'a> TurnResolver<'a> {
             .push_back(BattleEvent::message(message, effect));
     }
 
-    pub(super) fn push_page_break_event(&mut self) {
-        self.battle_event_queue.push_back(BattleEvent::PageBreak);
+    pub(super) fn push_clear_details_event(&mut self) {
+        self.battle_event_queue.push_back(BattleEvent::ClearDetails);
+    }
+
+    pub(super) fn push_clear_all_event(&mut self) {
+        self.battle_event_queue.push_back(BattleEvent::ClearAll);
     }
 
     pub(super) fn is_battle_finished(&self) -> bool {
@@ -68,9 +72,9 @@ impl<'a> TurnResolver<'a> {
         }
 
         for target_unit in target_units {
-            // スキルの対象範囲の場合は改ページを入れる
+            // スキルの対象範囲の場合はアクションメッセージ以外をクリアする
             if scope.is_multiple_target() {
-                self.push_page_break_event();
+                self.push_clear_details_event();
             }
 
             match effect {
@@ -86,7 +90,7 @@ impl<'a> TurnResolver<'a> {
                 Effect::Damage { check, power, .. } => {
                     self.resolve_damage(action.actor, target_unit, check, power)
                 }
-                Effect::Heal { .. } => todo!("回復は未実装"),
+                Effect::Heal { power } => self.resolve_heal(target_unit, power),
             }
         }
     }
@@ -159,6 +163,11 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
+    fn resolve_heal(&mut self, target_unit: GameUnit, power: Power) {
+        let heal_result = heal(power, self.rng);
+        self.push_heal_message(target_unit, heal_result.amount);
+    }
+
     fn push_miss_message(&mut self, defender_unit: GameUnit) {
         let name = self.world.name(defender_unit);
         let message = match defender_unit {
@@ -185,13 +194,27 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
+    fn push_heal_message(&mut self, target_unit: GameUnit, amount: u32) {
+        let name = self.world.name(target_unit);
+        let heal_effect = MessageEffect::Heal {
+            unit: target_unit,
+            amount,
+        };
+        self.push_message_event(
+            format!("{name}は{amount}ポイントかいふくした！"),
+            Some(heal_effect),
+        );
+    }
+
     /// スキルの選択範囲と `action` の選択範囲の組み合わせから、実際に影響が及ぶ範囲を返す
     #[must_use]
     fn find_targets(&mut self, action: GameAction) -> Vec<GameUnit> {
         let skill = self.world.master.skill(action.skill_id);
         match (skill.target, action.selection) {
             (TargetScope::Myself, _) => vec![action.actor],
-            (TargetScope::SingleAlly, Selection::PartyMember(member_id)) => vec![member_id.into()],
+            (TargetScope::SingleAlly, Selection::PartyMember(member_id)) => {
+                vec![self.choose_member_or_retarget(member_id).into()]
+            }
             (TargetScope::SingleAlly, Selection::Enemy(enemy_id)) => vec![enemy_id.into()],
             (TargetScope::AllAllies, Selection::PartyAll)
             | (TargetScope::OpponentGroup, Selection::PartyGroup)
@@ -209,7 +232,7 @@ impl<'a> TurnResolver<'a> {
                 .map(|e| e.id.into())
                 .collect(),
             (TargetScope::SingleOpponent, Selection::PartyGroup) => {
-                vec![self.choose_living_member().into()]
+                vec![self.choose_attack_member().into()]
             }
             (TargetScope::SingleOpponent, Selection::EnemyGroup(group_id)) => {
                 let target_group_id = self.choose_enemy_group_or_retarget(group_id);
@@ -223,7 +246,24 @@ impl<'a> TurnResolver<'a> {
                     .map(|e| e.id.into())
                     .collect()
             }
-            (scope, selection) => unreachable!("{scope:?} と {selection:?} は不正な組み合わせです"),
+            (_scope, _selection) => {
+                unreachable!("{_scope:?} と {_selection:?} は不正な組み合わせです")
+            }
+        }
+    }
+
+    /// もし対象の `member_id` が死亡していた場合、他のターゲットを再選択する
+    #[must_use]
+    fn choose_member_or_retarget(&mut self, member_id: PartyMemberId) -> PartyMemberId {
+        if self.world.state.living_members().any(|m| m.id == member_id) {
+            member_id
+        } else {
+            self.world
+                .state
+                .living_members()
+                .choose(self.rng)
+                .expect("必ずひとり以上生き残っている")
+                .id
         }
     }
 
@@ -247,8 +287,9 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
+    /// 生きている味方メンバーに対して前衛ほど狙われやすく狙う
     #[must_use]
-    fn choose_living_member(&mut self) -> PartyMemberId {
+    fn choose_attack_member(&mut self) -> PartyMemberId {
         let living_members: Vec<&PartyMember> = self.world.state.living_members().collect();
         let index = choose_target(living_members.len(), self.rng);
         living_members[index].id
@@ -272,7 +313,8 @@ mod tests {
     use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::create_party_data;
     use crate::game::skill::{
-        FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, THUNDER_WAVE_SKILL_ID, create_skills,
+        CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, THUNDER_WAVE_SKILL_ID,
+        create_skills,
     };
     use rand::SeedableRng;
 
@@ -345,10 +387,11 @@ mod tests {
             .collect()
     }
 
-    fn page_break_count(events: &VecDeque<BattleEvent>) -> usize {
+    /// 行動の中の改ページ（1行目を残して消す）の回数
+    fn clear_details_count(events: &VecDeque<BattleEvent>) -> usize {
         events
             .iter()
-            .filter(|e| matches!(e, BattleEvent::PageBreak))
+            .filter(|e| matches!(e, BattleEvent::ClearDetails))
             .count()
     }
 
@@ -357,7 +400,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 BattleEvent::Message { text, .. } => Some(text.as_str()),
-                BattleEvent::PageBreak => None,
+                BattleEvent::ClearAll | BattleEvent::ClearDetails => None,
             })
             .collect()
     }
@@ -415,17 +458,17 @@ mod tests {
     fn group_spell_puts_page_break_before_each_target() {
         let events = resolve_one(action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
 
-        // 「となえた！」の直後に改ページ、対象3体の前に1回ずつ、最後には付かない
+        // 「となえた！」の直後に詳細削除、対象3体の前に1回ずつ、最後には付かない
         assert!(matches!(events[0], BattleEvent::Message { .. }));
-        assert!(matches!(events[1], BattleEvent::PageBreak));
-        assert_eq!(page_break_count(&events), 3);
+        assert!(matches!(events[1], BattleEvent::ClearDetails));
+        assert_eq!(clear_details_count(&events), 3);
         assert!(matches!(events.back(), Some(BattleEvent::Message { .. })));
     }
 
     #[test]
     fn single_target_spell_has_no_page_break() {
         let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), 0);
-        assert_eq!(page_break_count(&events), 0);
+        assert_eq!(clear_details_count(&events), 0);
     }
 
     #[test]
@@ -445,7 +488,7 @@ mod tests {
                 "しかしＭＰがたりない。"
             ]
         );
-        assert_eq!(page_break_count(&events), 0);
+        assert_eq!(clear_details_count(&events), 0);
     }
 
     #[test]
@@ -502,5 +545,68 @@ mod tests {
             damaged_units(&events),
             vec![enemy(10), enemy(11), enemy(12)]
         );
+    }
+
+    // --- 回復 ---
+
+    /// 味方ひとりを選ぶ行動
+    fn action_to_member(
+        actor: PartyMemberId,
+        skill_id: SkillId,
+        target: PartyMemberId,
+    ) -> GameAction {
+        GameAction {
+            selection: Selection::PartyMember(target),
+            ..action(actor, skill_id)
+        }
+    }
+
+    /// 回復を受けた対象と量の一覧（イベントの順）
+    fn heals(events: &VecDeque<BattleEvent>) -> Vec<(GameUnit, u32)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message {
+                    effect: Some(MessageEffect::Heal { unit, amount }),
+                    ..
+                } => Some((*unit, *amount)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cure_wounds_heals_selected_member_by_rolled_amount() {
+        // キュアウーンズは 5 + 1d6 なので 6〜11 回復する。
+        // ゆうしゃの HP は満タンだが、表示と効果の量は最大 HP で頭打ちにしない（振った値のまま）
+        for seed in 0..100 {
+            let events = resolve_one(action_to_member(SAGE, CURE_WOUNDS_SKILL_ID, HERO), seed);
+            let heals = heals(&events);
+            assert_eq!(heals.len(), 1);
+            let (unit, amount) = heals[0];
+            assert_eq!(unit, GameUnit::from(HERO));
+            assert!((6..=11).contains(&amount));
+            let message = format!("ゆうしゃは{amount}ポイントかいふくした！");
+            assert!(texts(&events).contains(&message.as_str()));
+        }
+    }
+
+    #[test]
+    fn cure_wounds_retargets_when_member_is_dead() {
+        // 対象のゆうしゃが行動前に倒れていたら、生きている味方（けんじゃだけ）に狙い直す
+        let mut world = world();
+        world
+            .state
+            .apply(MessageEffect::Defeat { unit: HERO.into() });
+
+        for seed in 0..20 {
+            let events = resolve_in(
+                world.clone(),
+                action_to_member(SAGE, CURE_WOUNDS_SKILL_ID, HERO),
+                seed,
+            );
+            let targets: Vec<GameUnit> = heals(&events).into_iter().map(|(unit, _)| unit).collect();
+            assert_eq!(targets, vec![GameUnit::from(SAGE)]);
+        }
     }
 }

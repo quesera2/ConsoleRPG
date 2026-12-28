@@ -127,6 +127,16 @@ impl Widget for &App {
                                 buf,
                             );
                         }
+                        CommandSelect::PartyMember { .. } => {
+                            let names: Vec<String> = self
+                                .world
+                                .state
+                                .party_members
+                                .iter()
+                                .map(|member| self.world.name(member.id.into()))
+                                .collect();
+                            render_ally_list(&names, cursor, style, bottom_area, buf);
+                        }
                         CommandSelect::Spell { spell_list, .. } => {
                             let current_mp = self
                                 .world
@@ -656,6 +666,66 @@ fn render_enemy_list(
     {
         Line::from("▶").render(cursor_row, buf)
     }
+}
+
+/// 「だれに？」の見出しと味方の名前の一覧を、区切り線でつないだ1つの枠として、
+/// 呪文ウィンドウの説明欄の上に重ねて描く
+///
+/// 説明欄と同じ高さで右端をそろえ、左に1列広げて呪文名の枠に食い込ませる。
+/// 説明欄をすべて覆うので、下の説明の文字は残らない
+///
+/// ```text
+/// ┌───┌──────────────────────────────────────────────┌───────────────┐
+/// │ け│  ファイアボルト      サンダーウェイブ        │   だれに？    │
+/// ├───│▶ キュアウーンズ                              ├───────────────┤
+/// │   │                                              │▶ ゆうしゃ     │
+/// │▶  │                                              │  けんじゃ     │
+/// │   │                                              │               │
+/// │   │                                              │               │
+/// └───└──────────────────────────────────────────────└───────────────┘
+/// ```
+fn render_ally_list(
+    names: &[String],
+    cursor_position: Option<usize>,
+    window_style: Style,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    let title_line = Line::from("だれに？").centered();
+    let lines: Vec<Line<'static>> = names
+        .iter()
+        .map(|name| Line::from(format!("  {name}")))
+        .collect();
+
+    // 説明欄（枠線込み）より1列広く、呪文ウィンドウと同じ高さ
+    let width = SPELL_DETAIL_WIDTH + 2 + 1;
+    let height = SPELL_WINDOW_INNER_HEIGHT + 2;
+    // 右端と下端を呪文ウィンドウにそろえる（呪文ウィンドウは左右を SPELL_WINDOW_INSET だけ内側に寄せている）
+    let right = area.right().saturating_sub(SPELL_WINDOW_INSET);
+    let window_area = Rect {
+        x: right.saturating_sub(width),
+        y: area.bottom().saturating_sub(height),
+        width,
+        height,
+    }
+    .intersection(*buf.area());
+
+    // 下に積まれたウィンドウの上に重ねて描くので、塗りつぶしてから描く
+    clear_wide_chars_left_of(window_area, buf);
+    Clear.render(window_area, buf);
+    buf.set_style(window_area, window_style);
+
+    // 見出しの枠（中身1行）と名前の枠を、境目の枠線1行を重ねて並べる。名前の枠は残りの高さをすべて使う
+    let [title_area, list_area] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)])
+        .spacing(Spacing::Overlap(1))
+        .areas(window_area);
+
+    // 重なった枠線を ├ ┤ につなげる
+    let block = Block::bordered().merge_borders(MergeStrategy::Exact);
+    let title_inner = block.inner(title_area);
+    block.clone().render(title_area, buf);
+    title_line.render(title_inner, buf);
+    render_command_list(block, lines, cursor_position, list_area, buf);
 }
 
 fn render_message(lines: &[String], show_next: bool, area: Rect, buf: &mut Buffer) {

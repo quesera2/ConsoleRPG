@@ -68,7 +68,7 @@ pub(crate) fn resolve_turn(
         }
 
         if resolver.has_events() {
-            resolver.push_page_break_event();
+            resolver.push_clear_all_event();
         }
 
         resolver.resolve_action(action);
@@ -88,8 +88,10 @@ pub(crate) enum BattleEvent {
         text: String,
         effect: Option<MessageEffect>,
     },
+    /// 詳細メッセージ（２行目以降だけ）をクリア
+    ClearDetails,
     /// メッセージをクリア
-    PageBreak,
+    ClearAll,
 }
 
 impl BattleEvent {

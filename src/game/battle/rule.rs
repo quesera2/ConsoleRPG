@@ -86,28 +86,39 @@ pub(super) enum AttackResult {
 
 /// 攻撃判定を行い、結果をダメージとともに返却する
 pub(super) fn attack<T: Rng>(
-    attacker_status: Status,
-    defender_status: Status,
+    actor_status: Status,
+    target_status: Status,
     check: Check,
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
     match check {
-        Check::AttackRoll => weapon_attack(attacker_status, defender_status, power, rng),
-        Check::SavingThrow => spell_attack(attacker_status, defender_status, power, rng),
+        Check::AttackRoll => weapon_attack(actor_status, target_status, power, rng),
+        Check::SavingThrow => spell_attack(actor_status, target_status, power, rng),
+    }
+}
+
+pub(super) struct HealResult {
+    pub(super) amount: u32,
+}
+
+/// 回復結果を返却する
+pub(super) fn heal<T: Rng>(power: Power, rng: &mut T) -> HealResult {
+    HealResult {
+        amount: (power.roll(rng) + power.flat).max(1).unsigned_abs(),
     }
 }
 
 fn weapon_attack<T: Rng>(
-    attacker_status: Status,
-    defender_status: Status,
+    actor_status: Status,
+    target_status: Status,
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
-    let hit_bonus = attacker_status.hit_bonus();
-    let dodge = defender_status.dodge();
-    let attack_bonus = attacker_status.attack_bonus();
-    let damage_reduction = defender_status.damage_reduction();
+    let hit_bonus = actor_status.hit_bonus();
+    let dodge = target_status.dodge();
+    let attack_bonus = actor_status.attack_bonus();
+    let damage_reduction = target_status.damage_reduction();
     let damage_result = |roll| damage(roll, attack_bonus, damage_reduction, power.flat);
     // 攻撃判定
     match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
@@ -122,13 +133,13 @@ fn weapon_attack<T: Rng>(
 }
 
 fn spell_attack<T: Rng>(
-    attacker_status: Status,
-    defender_status: Status,
+    actor_status: Status,
+    target_status: Status,
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
-    let spellcasting_bonus = attacker_status.spellcasting_bonus();
-    let spell_resistance = defender_status.spell_resistance();
+    let spellcasting_bonus = actor_status.spellcasting_bonus();
+    let spell_resistance = target_status.spell_resistance();
     // 抵抗判定
     let casting_result = casting_roll(D6.roll_times(rng, 2), spellcasting_bonus, spell_resistance);
     let damage = spell_damage(power.roll(rng), power.flat, casting_result);
@@ -279,7 +290,7 @@ mod tests {
     use rule::{
         AttackBonus, AttackResult, AttackRollResult, CastingRollResult, DamageReduction, Dodge,
         HitBonus, InitiativeRoll, SpellResistance, SpellcastingBonus, attack, attack_roll,
-        casting_roll, damage, initiative, spell_damage,
+        casting_roll, damage, heal, initiative, spell_damage,
     };
     use std::cmp::Ordering;
 
@@ -536,6 +547,23 @@ mod tests {
                 .iter()
                 .any(|r| matches!(r, AttackResult::CriticalHit { .. }))
         );
+    }
+
+    // --- 回復 ---
+
+    #[test]
+    fn heal_stays_within_power_range() {
+        // 5 + 1d6 の威力：6〜11
+        let power = Power {
+            flat: 5,
+            dice: D6,
+            count: 1,
+        };
+        let mut rng = StdRng::seed_from_u64(0);
+        for _ in 0..1000 {
+            let amount = heal(power, &mut rng).amount;
+            assert!((6..=11).contains(&amount), "{amount}");
+        }
     }
 
     // --- 抵抗判定（呪文） ---
