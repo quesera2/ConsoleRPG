@@ -132,9 +132,12 @@ impl<'a> TurnResolver<'a> {
     ) {
         let target_name = self.world.name(target_unit);
 
+        // TODO: 状態の補正はまだキャラが持っていないので、空で渡している
         let attack_result = attack(
             self.world.state.status(actor_unit),
             self.world.state.status(target_unit),
+            &[],
+            &[],
             check,
             power,
             self.rng,

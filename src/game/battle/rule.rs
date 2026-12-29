@@ -1,4 +1,5 @@
-use crate::game::dice::{D6, D20};
+use crate::game::condition::{ConditionModifier, ModifierOperation, TargetAttribute};
+use crate::game::dice::{D20, D6};
 use crate::game::skill::{Check, Power};
 use crate::game::status::Status;
 use crate::game::world::Side;
@@ -85,16 +86,34 @@ pub(super) enum AttackResult {
 }
 
 /// 攻撃判定を行い、結果をダメージとともに返却する
+///
+/// `actor_modifiers` / `target_modifiers` は、攻撃する側・される側にかかっている状態の補正
 pub(super) fn attack<T: Rng>(
     actor_status: Status,
     target_status: Status,
+    actor_modifiers: &[ConditionModifier],
+    target_modifiers: &[ConditionModifier],
     check: Check,
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
     match check {
-        Check::AttackRoll => weapon_attack(actor_status, target_status, power, rng),
-        Check::SavingThrow => spell_attack(actor_status, target_status, power, rng),
+        Check::AttackRoll => weapon_attack(
+            actor_status,
+            target_status,
+            actor_modifiers,
+            target_modifiers,
+            power,
+            rng,
+        ),
+        Check::SavingThrow => spell_attack(
+            actor_status,
+            target_status,
+            actor_modifiers,
+            target_modifiers,
+            power,
+            rng,
+        ),
     }
 }
 
@@ -112,6 +131,8 @@ pub(super) fn heal<T: Rng>(power: Power, rng: &mut T) -> HealResult {
 fn weapon_attack<T: Rng>(
     actor_status: Status,
     target_status: Status,
+    actor_modifiers: &[ConditionModifier],
+    target_modifiers: &[ConditionModifier],
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
@@ -119,7 +140,16 @@ fn weapon_attack<T: Rng>(
     let dodge = target_status.dodge();
     let attack_bonus = actor_status.attack_bonus();
     let damage_reduction = target_status.damage_reduction();
-    let damage_result = |roll| damage(roll, attack_bonus, damage_reduction, power.flat);
+    let damage_result = |roll| {
+        weapon_damage(
+            roll,
+            attack_bonus,
+            damage_reduction,
+            power.flat,
+            actor_modifiers,
+            target_modifiers,
+        )
+    };
     // 攻撃判定
     match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
         AttackRollResult::Miss => AttackResult::Miss,
@@ -135,6 +165,8 @@ fn weapon_attack<T: Rng>(
 fn spell_attack<T: Rng>(
     actor_status: Status,
     target_status: Status,
+    actor_modifiers: &[ConditionModifier],
+    target_modifiers: &[ConditionModifier],
     power: Power,
     rng: &mut T,
 ) -> AttackResult {
@@ -142,7 +174,13 @@ fn spell_attack<T: Rng>(
     let spell_resistance = target_status.spell_resistance();
     // 抵抗判定
     let casting_result = casting_roll(D6.roll_times(rng, 2), spellcasting_bonus, spell_resistance);
-    let damage = spell_damage(power.roll(rng), power.flat, casting_result);
+    let damage = spell_damage(
+        power.roll(rng),
+        power.flat,
+        casting_result,
+        actor_modifiers,
+        target_modifiers,
+    );
     match casting_result {
         CastingRollResult::Resist => AttackResult::Resist { damage },
         CastingRollResult::Hit => AttackResult::Hit { damage },
@@ -236,16 +274,25 @@ fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> AttackRollResult
     }
 }
 
-/// ダメージ計算、`roll` はクリティカルならダメージのサイコロを2回分振った合計
-fn damage(
+/// 武器のダメージ計算、`roll` はクリティカルならダメージのサイコロを2回分振った合計
+///
+/// （出目 ＋ 攻撃ボーナス − 軽減 ＋ 固定値）に補正を反映してから最低 1 にする。
+fn weapon_damage(
     roll: i32,
     attack_bonus: AttackBonus,
     damage_reduction: DamageReduction,
     flat_damage: i32,
+    actor_modifiers: &[ConditionModifier],
+    target_modifiers: &[ConditionModifier],
 ) -> u32 {
-    (roll + attack_bonus.0 - damage_reduction.0 + flat_damage)
-        .max(1)
-        .unsigned_abs()
+    let base_damage = roll + attack_bonus.0 - damage_reduction.0 + flat_damage;
+    compute_final_damage(
+        base_damage,
+        &actor_modifiers.filter_targets(&[TargetAttribute::WeaponDamageDealt]),
+        &target_modifiers.filter_targets(&[TargetAttribute::DamageTaken]),
+    )
+    .max(1)
+    .unsigned_abs()
 }
 
 /// 魔法行使判定の結果
@@ -268,19 +315,72 @@ fn casting_roll(
     }
 }
 
-fn spell_damage(roll: i32, flat_damage: i32, casting_result: CastingRollResult) -> u32 {
+/// 呪文のダメージ計算
+///
+/// 抵抗されたら（出目 ＋ 固定値）を半分にし、補正を反映してから最低 0 にする
+fn spell_damage(
+    roll: i32,
+    flat_damage: i32,
+    casting_result: CastingRollResult,
+    actor_modifiers: &[ConditionModifier],
+    target_modifiers: &[ConditionModifier],
+) -> u32 {
     let base_damage = roll + flat_damage;
-    match casting_result {
+    let base_damage = match casting_result {
         CastingRollResult::Hit => base_damage,
         CastingRollResult::Resist => base_damage / 2,
-    }
+    };
+    compute_final_damage(
+        base_damage,
+        &actor_modifiers.filter_targets(&[]),
+        &target_modifiers.filter_targets(&[TargetAttribute::DamageTaken]),
+    )
     .max(0)
     .unsigned_abs()
+}
+
+trait ConditionModifierExt {
+    fn filter_targets(&self, targets: &[TargetAttribute]) -> Vec<ConditionModifier>;
+}
+
+impl ConditionModifierExt for [ConditionModifier] {
+    fn filter_targets(&self, targets: &[TargetAttribute]) -> Vec<ConditionModifier> {
+        self.iter()
+            .copied()
+            .filter(|modifier| targets.contains(&modifier.target_attribute))
+            .collect()
+    }
+}
+
+/// 補正を適用して最終ダメージを算出する
+fn compute_final_damage(
+    base_damage: i32,
+    actor_modifiers: &[ConditionModifier],
+    target_modifiers: &[ConditionModifier],
+) -> i32 {
+    let damage = apply_modifiers(base_damage, actor_modifiers);
+    apply_modifiers(damage, target_modifiers)
+}
+
+/// `base` に補正を反映する
+///
+/// 乗算補正適用後に加算補正を適用する
+fn apply_modifiers(base: i32, modifiers: &[ConditionModifier]) -> i32 {
+    let mut multiply: f64 = 1.0;
+    let mut addition: f64 = 0.0;
+    for modifier in modifiers {
+        match modifier.operation {
+            ModifierOperation::Multiply => multiply *= f64::from(modifier.amount) / 100.0,
+            ModifierOperation::Add => addition += f64::from(modifier.amount),
+        }
+    }
+    (f64::from(base) * multiply + addition).round() as i32
 }
 
 #[cfg(test)]
 mod tests {
     use crate::game::battle::rule;
+    use crate::game::condition::{ConditionModifier, ModifierOperation, TargetAttribute};
     use crate::game::dice::D6;
     use crate::game::skill::{Check, Power};
     use crate::game::status::Status;
@@ -289,8 +389,8 @@ mod tests {
     use rand::rngs::StdRng;
     use rule::{
         AttackBonus, AttackResult, AttackRollResult, CastingRollResult, DamageReduction, Dodge,
-        HitBonus, InitiativeRoll, SpellResistance, SpellcastingBonus, attack, attack_roll,
-        casting_roll, damage, heal, initiative, spell_damage,
+        HitBonus, InitiativeRoll, SpellResistance, SpellcastingBonus, apply_modifiers, attack,
+        attack_roll, casting_roll, heal, initiative, spell_damage, weapon_damage,
     };
     use std::cmp::Ordering;
 
@@ -446,38 +546,156 @@ mod tests {
 
     #[test]
     fn damage_adds_bonus_to_roll() {
-        assert_eq!(damage(4, AttackBonus(3), DamageReduction(0), 0), 7);
+        assert_eq!(
+            weapon_damage(4, AttackBonus(3), DamageReduction(0), 0, &[], &[]),
+            7
+        );
     }
 
     #[test]
     fn damage_subtracts_reduction() {
-        assert_eq!(damage(4, AttackBonus(3), DamageReduction(2), 0), 5);
+        assert_eq!(
+            weapon_damage(4, AttackBonus(3), DamageReduction(2), 0, &[], &[]),
+            5
+        );
     }
 
     #[test]
     fn damage_is_at_least_one_when_total_is_zero() {
-        assert_eq!(damage(3, AttackBonus(-3), DamageReduction(0), 0), 1);
+        assert_eq!(
+            weapon_damage(3, AttackBonus(-3), DamageReduction(0), 0, &[], &[]),
+            1
+        );
     }
 
     #[test]
     fn damage_is_at_least_one_when_total_is_negative() {
-        assert_eq!(damage(1, AttackBonus(-3), DamageReduction(0), 0), 1);
+        assert_eq!(
+            weapon_damage(1, AttackBonus(-3), DamageReduction(0), 0, &[], &[]),
+            1
+        );
     }
 
     #[test]
     fn damage_is_at_least_one_when_reduction_exceeds_total() {
-        assert_eq!(damage(2, AttackBonus(0), DamageReduction(5), 0), 1);
+        assert_eq!(
+            weapon_damage(2, AttackBonus(0), DamageReduction(5), 0, &[], &[]),
+            1
+        );
     }
 
     #[test]
     fn damage_adds_flat_value() {
-        assert_eq!(damage(4, AttackBonus(3), DamageReduction(0), 2), 9);
+        assert_eq!(
+            weapon_damage(4, AttackBonus(3), DamageReduction(0), 2, &[], &[]),
+            9
+        );
     }
 
     #[test]
     fn damage_reduction_applies_to_flat_value() {
         // 出目＋固定値をまとめて軽減してから最低 1 にする（2 + 0 - 2 + 3 = 3）
-        assert_eq!(damage(2, AttackBonus(0), DamageReduction(2), 3), 3);
+        assert_eq!(
+            weapon_damage(2, AttackBonus(0), DamageReduction(2), 3, &[], &[]),
+            3
+        );
+    }
+
+    // --- 状態の補正 ---
+
+    /// 足す補正
+    fn add(target: TargetAttribute, amount: i32) -> ConditionModifier {
+        ConditionModifier {
+            target_attribute: target,
+            operation: ModifierOperation::Add,
+            amount,
+        }
+    }
+
+    /// 掛ける補正（パーセント）
+    fn multiply(target: TargetAttribute, percentage: i32) -> ConditionModifier {
+        ConditionModifier {
+            target_attribute: target,
+            operation: ModifierOperation::Multiply,
+            amount: percentage,
+        }
+    }
+
+    #[test]
+    fn apply_modifiers_returns_base_without_modifiers() {
+        assert_eq!(apply_modifiers(7, &[]), 7);
+    }
+
+    #[test]
+    fn apply_modifiers_multiplies_before_adding() {
+        // 並び順に関係なく、10 × 50% − 2 = 3（先に足すと (10 − 2) × 50% = 4 になってしまう）
+        let modifiers = [
+            add(TargetAttribute::DamageTaken, -2),
+            multiply(TargetAttribute::DamageTaken, 50),
+        ];
+        assert_eq!(apply_modifiers(10, &modifiers), 3);
+    }
+
+    #[test]
+    fn apply_modifiers_combines_multipliers_regardless_of_order() {
+        // 倍率は掛け合わせる：7 × 50% × 30% = 1.05 → 四捨五入で 1。並び順を入れ替えても同じ
+        let half = multiply(TargetAttribute::DamageTaken, 50);
+        let thirty = multiply(TargetAttribute::DamageTaken, 30);
+        assert_eq!(apply_modifiers(7, &[half, thirty]), 1);
+        assert_eq!(apply_modifiers(7, &[thirty, half]), 1);
+    }
+
+    #[test]
+    fn weapon_damage_multiplies_flat_value() {
+        // (6 + 0 − 0 + 4) × 50% = 5。固定値も倍率の内側
+        let guard = [multiply(TargetAttribute::DamageTaken, 50)];
+        assert_eq!(
+            weapon_damage(6, AttackBonus(0), DamageReduction(0), 4, &[], &guard),
+            5
+        );
+    }
+
+    #[test]
+    fn weapon_damage_uses_actor_dealt_and_target_taken_modifiers() {
+        // 攻撃する側の「与える武器ダメージ +2」を反映してから、される側の「受けるダメージ ×50%」
+        // (6 + 2) × 50% = 4。攻撃側の加算も、防御側の倍率で半減される
+        let holy_weapon = [add(TargetAttribute::WeaponDamageDealt, 2)];
+        let guard = [multiply(TargetAttribute::DamageTaken, 50)];
+        assert_eq!(
+            weapon_damage(
+                6,
+                AttackBonus(0),
+                DamageReduction(0),
+                0,
+                &holy_weapon,
+                &guard
+            ),
+            4
+        );
+    }
+
+    #[test]
+    fn weapon_damage_ignores_modifiers_for_the_other_side() {
+        // 攻撃する側の「受けるダメージ」、される側の「与える武器ダメージ」は使わない
+        let actor = [add(TargetAttribute::DamageTaken, -2)];
+        let target = [add(TargetAttribute::WeaponDamageDealt, 2)];
+        assert_eq!(
+            weapon_damage(6, AttackBonus(0), DamageReduction(0), 0, &actor, &target),
+            6
+        );
+    }
+
+    #[test]
+    fn weapon_damage_is_at_least_one_after_modifiers() {
+        // 1 × 50% − 2 = −2 でも、最後に最低 1 にする
+        let target = [
+            multiply(TargetAttribute::DamageTaken, 50),
+            add(TargetAttribute::DamageTaken, -2),
+        ];
+        assert_eq!(
+            weapon_damage(1, AttackBonus(0), DamageReduction(0), 0, &[], &target),
+            1
+        );
     }
 
     #[test]
@@ -501,7 +719,15 @@ mod tests {
         // スライムの軽減は 0 なので、命中は 1d6 + 3 = 4〜9、クリティカルは 2d6 + 3 = 5〜15
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
-            match attack(hero(), slime(), Check::AttackRoll, power_1d6(), &mut rng) {
+            match attack(
+                hero(),
+                slime(),
+                &[],
+                &[],
+                Check::AttackRoll,
+                power_1d6(),
+                &mut rng,
+            ) {
                 AttackResult::Miss => {}
                 AttackResult::Hit { damage } => assert!((4..=9).contains(&damage)),
                 AttackResult::CriticalHit { damage } => assert!((5..=15).contains(&damage)),
@@ -520,7 +746,15 @@ mod tests {
         };
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
-            match attack(hero(), slime(), Check::AttackRoll, power, &mut rng) {
+            match attack(
+                hero(),
+                slime(),
+                &[],
+                &[],
+                Check::AttackRoll,
+                power,
+                &mut rng,
+            ) {
                 AttackResult::Miss => {}
                 AttackResult::Hit { damage } => assert!((7..=17).contains(&damage)),
                 AttackResult::CriticalHit { damage } => assert!((9..=29).contains(&damage)),
@@ -534,7 +768,17 @@ mod tests {
         // スライムに対しては 1ゾロ以外すべて当たる（2 + 2 ≧ 1）ので、外れも出ることで出目が判定に使われていると確かめる
         let mut rng = StdRng::seed_from_u64(0);
         let results: Vec<AttackResult> = (0..1000)
-            .map(|_| attack(hero(), slime(), Check::AttackRoll, power_1d6(), &mut rng))
+            .map(|_| {
+                attack(
+                    hero(),
+                    slime(),
+                    &[],
+                    &[],
+                    Check::AttackRoll,
+                    power_1d6(),
+                    &mut rng,
+                )
+            })
             .collect();
         assert!(results.iter().any(|r| matches!(r, AttackResult::Miss)));
         assert!(
@@ -651,37 +895,56 @@ mod tests {
 
     #[test]
     fn spell_damage_is_roll_plus_flat_when_hit() {
-        assert_eq!(spell_damage(7, 2, CastingRollResult::Hit), 9);
+        assert_eq!(spell_damage(7, 2, CastingRollResult::Hit, &[], &[]), 9);
     }
 
     #[test]
     fn spell_damage_is_halved_when_resisted() {
-        assert_eq!(spell_damage(8, 0, CastingRollResult::Resist), 4);
+        assert_eq!(spell_damage(8, 0, CastingRollResult::Resist, &[], &[]), 4);
     }
 
     #[test]
     fn spell_damage_rounds_down_when_resisted() {
         // 7 / 2 = 3.5 → 3
-        assert_eq!(spell_damage(7, 0, CastingRollResult::Resist), 3);
+        assert_eq!(spell_damage(7, 0, CastingRollResult::Resist, &[], &[]), 3);
     }
 
     #[test]
     fn spell_damage_halves_after_adding_flat() {
         // (3 + 2) / 2 = 2.5 → 2。先に半分にすると 1 + 2 = 3 になってしまう
-        assert_eq!(spell_damage(3, 2, CastingRollResult::Resist), 2);
+        assert_eq!(spell_damage(3, 2, CastingRollResult::Resist, &[], &[]), 2);
     }
 
     #[test]
     fn spell_damage_can_be_zero_when_resisted() {
         // 1 / 2 = 0.5 → 0。物理と違い、最低 1 にはしない
-        assert_eq!(spell_damage(1, 0, CastingRollResult::Resist), 0);
+        assert_eq!(spell_damage(1, 0, CastingRollResult::Resist, &[], &[]), 0);
     }
 
     #[test]
     fn spell_damage_is_not_negative() {
         // 負の固定値で合計が負になっても 0 にする（u32 への変換で巨大な値にならない）
-        assert_eq!(spell_damage(2, -5, CastingRollResult::Hit), 0);
-        assert_eq!(spell_damage(2, -5, CastingRollResult::Resist), 0);
+        assert_eq!(spell_damage(2, -5, CastingRollResult::Hit, &[], &[]), 0);
+        assert_eq!(spell_damage(2, -5, CastingRollResult::Resist, &[], &[]), 0);
+    }
+
+    #[test]
+    fn spell_damage_applies_target_taken_modifiers_after_resist() {
+        // (8 + 0) ÷ 2 = 4 → 4 × 50% − 1 = 1
+        let target = [
+            add(TargetAttribute::DamageTaken, -1),
+            multiply(TargetAttribute::DamageTaken, 50),
+        ];
+        assert_eq!(
+            spell_damage(8, 0, CastingRollResult::Resist, &[], &target),
+            1
+        );
+    }
+
+    #[test]
+    fn spell_damage_is_not_negative_after_modifiers() {
+        let target = [add(TargetAttribute::DamageTaken, -5)];
+        assert_eq!(spell_damage(2, 0, CastingRollResult::Hit, &[], &target), 0);
     }
 
     #[test]
@@ -694,7 +957,15 @@ mod tests {
         };
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
-            match attack(caster, target, Check::SavingThrow, power_2d6(), &mut rng) {
+            match attack(
+                caster,
+                target,
+                &[],
+                &[],
+                Check::SavingThrow,
+                power_2d6(),
+                &mut rng,
+            ) {
                 AttackResult::Hit { damage } => assert!((2..=12).contains(&damage)),
                 AttackResult::Resist { damage } => assert!((1..=6).contains(&damage)),
                 AttackResult::Miss | AttackResult::CriticalHit { .. } => {
@@ -713,6 +984,8 @@ mod tests {
                 attack(
                     mind(10, 10),
                     mind(10, 10),
+                    &[],
+                    &[],
                     Check::SavingThrow,
                     power_2d6(),
                     &mut rng,
@@ -740,6 +1013,8 @@ mod tests {
                 attack(
                     mind(17, 10),
                     mind(10, 2),
+                    &[],
+                    &[],
                     Check::SavingThrow,
                     power_2d6(),
                     &mut rng
