@@ -1,5 +1,6 @@
 use crate::app::display_state::{EnemyDisplayState, EnemyDisplayStatesExt, MAX_SHAKE_OFFSET};
-use crate::app::{App, BattlePhase, CommandSelect, MemberCommand, PartyCommand, SPELL_COLUMNS};
+use crate::app::input::{CommandSelect, MemberCommand, PartyCommand};
+use crate::app::{App, BattlePhase, SPELL_COLUMNS};
 use crate::game::battle::BattleResult;
 use crate::game::enemies::{EnemyArt, EnemyGroup, EnemyId};
 use crate::game::skill::{Cost, Skill};

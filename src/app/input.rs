@@ -1,3 +1,16 @@
+//! キー入力を、ゲームの中での意味（Input・MenuEvent）に変換する
+//!
+//! 子モジュールでは、その意味を受けて各コマンド入力の状態を変える
+
+mod enemy_select;
+mod member_command;
+mod member_select;
+mod party_command;
+mod spell_select;
+
+pub(super) use member_command::{CommandSelect, MemberCommand, MemberCommandInput};
+pub(super) use party_command::{PartyCommand, PartyCommandSelect};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,6 +48,61 @@ impl Input {
             KeyCode::Enter | KeyCode::Char('z' | 'Z') => Some(Input::Game(GameInput::Confirm)),
             KeyCode::Esc | KeyCode::Char('x' | 'X') => Some(Input::Game(GameInput::Cancel)),
             _ => None,
+        }
+    }
+}
+
+/// 一覧の入力を解釈した結果
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum MenuEvent {
+    Confirm,
+    Cancel,
+    UpdateCursorPosition(usize),
+}
+
+impl MenuEvent {
+    /// 一覧（`columns` 列で横に並べる。左上 → 右上 → 左の2段目 …）の入力を解釈する
+    ///
+    /// カーソルが動かなかったときは `None` を返す
+    pub(super) fn from_game_input<T>(
+        items: &[T],
+        cursor_position: usize,
+        columns: usize,
+        input: GameInput,
+    ) -> Option<MenuEvent> {
+        let mut new_cursor_position = cursor_position;
+        // 現在のカーソル列
+        let column = cursor_position % columns;
+        match input {
+            GameInput::Up => {
+                new_cursor_position = cursor_position
+                    .checked_sub(columns)
+                    .unwrap_or(cursor_position);
+            }
+            GameInput::Down => {
+                let below = cursor_position + columns;
+                if below < items.len() {
+                    new_cursor_position = below;
+                }
+            }
+            GameInput::Left => {
+                if column > 0 {
+                    new_cursor_position = cursor_position - 1;
+                }
+            }
+            GameInput::Right => {
+                let right = cursor_position + 1;
+                if column + 1 < columns && right < items.len() {
+                    new_cursor_position = right;
+                }
+            }
+            GameInput::Confirm => return Some(MenuEvent::Confirm),
+            GameInput::Cancel => return Some(MenuEvent::Cancel),
+        }
+        if new_cursor_position != cursor_position {
+            Some(MenuEvent::UpdateCursorPosition(new_cursor_position))
+        } else {
+            None
         }
     }
 }
