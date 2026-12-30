@@ -1,3 +1,4 @@
+use crate::game::condition::ActiveCondition;
 use crate::game::dice::D6;
 use crate::game::skill::{AttackMethod, Check, DamageKind, Power};
 use crate::game::status::{Pool, Status, Vitals};
@@ -119,6 +120,7 @@ pub(crate) struct Enemy {
     pub(crate) vitals: Vitals,
     pub(super) status: Status,
     pub(super) is_dead: bool,
+    pub(super) conditions: Vec<ActiveCondition>,
 }
 
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
@@ -165,6 +167,7 @@ impl Enemy {
             },
             status: data.status,
             is_dead: false,
+            conditions: vec![],
         }
     }
 

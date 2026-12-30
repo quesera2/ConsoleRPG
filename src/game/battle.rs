@@ -119,6 +119,7 @@ pub(crate) fn check_battle_result(world: &World) -> Option<BattleResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::condition::create_conditions;
     use crate::game::enemies::create_one_enemy_group;
     use crate::game::party::create_party_data;
     use crate::game::skill::create_skills;
@@ -127,6 +128,7 @@ mod tests {
         World::new(
             create_party_data(),
             create_skills(),
+            create_conditions(),
             create_one_enemy_group(),
         )
     }

@@ -132,12 +132,11 @@ impl<'a> TurnResolver<'a> {
     ) {
         let target_name = self.world.name(target_unit);
 
-        // TODO: 状態の補正はまだキャラが持っていないので、空で渡している
         let attack_result = attack(
             self.world.state.status(actor_unit),
             self.world.state.status(target_unit),
-            &[],
-            &[],
+            &self.world.condition_modifiers(actor_unit),
+            &self.world.condition_modifiers(target_unit),
             check,
             power,
             self.rng,
@@ -313,6 +312,7 @@ impl<'a> TurnResolver<'a> {
 mod tests {
     use super::*;
     use crate::game::battle::Selection;
+    use crate::game::condition::{ActiveCondition, BLESSED_ARMOR_CONDITION_ID, create_conditions};
     use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::create_party_data;
     use crate::game::skill::{
@@ -326,6 +326,7 @@ mod tests {
         World::new(
             create_party_data(),
             create_skills(),
+            create_conditions(),
             create_one_enemy_group(),
         )
     }
@@ -347,6 +348,7 @@ mod tests {
         World::new(
             create_party_data(),
             create_skills(),
+            create_conditions(),
             create_two_enemy_groups(),
         )
     }
@@ -610,6 +612,60 @@ mod tests {
             );
             let targets: Vec<GameUnit> = heals(&events).into_iter().map(|(unit, _)| unit).collect();
             assert_eq!(targets, vec![GameUnit::from(SAGE)]);
+        }
+    }
+
+    // --- 状態の補正 ---
+
+    /// ブレスドアーマー（受けるダメージ -2）が `unit` にかかっている World
+    fn world_with_blessed_armor(unit: GameUnit) -> World {
+        let mut world = world();
+        world
+            .state
+            .conditions_mut(unit)
+            .expect("存在するユニットを指定している")
+            .push(ActiveCondition {
+                id: BLESSED_ARMOR_CONDITION_ID,
+                remaining_turns: 3,
+            });
+        world
+    }
+
+    /// 与えたダメージの合計（ダメージ 0 はイベントに効果が付かないので 0 になる）
+    fn total_damage(events: &VecDeque<BattleEvent>) -> u32 {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message {
+                    effect: Some(MessageEffect::Damage { amount, .. }),
+                    ..
+                } => Some(*amount),
+                _ => None,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn target_condition_reduces_damage() {
+        // 同じシードなら出目も同じなので、差は対象の補正だけになる（呪文の下限は 0）
+        for seed in 0..100 {
+            let action = action(SAGE, FIRE_BOLT_SKILL_ID);
+            let base = total_damage(&resolve_one(action, seed));
+            let world = world_with_blessed_armor(enemy(0));
+            let reduced = total_damage(&resolve_in(world, action, seed));
+            assert_eq!(reduced, base.saturating_sub(2));
+        }
+    }
+
+    #[test]
+    fn actor_damage_taken_condition_does_not_change_damage() {
+        // 「受けるダメージ」の補正は、攻撃する側にかかっていても使わない
+        for seed in 0..100 {
+            let action = action(SAGE, FIRE_BOLT_SKILL_ID);
+            let base = total_damage(&resolve_one(action, seed));
+            let world = world_with_blessed_armor(SAGE.into());
+            let with_condition = total_damage(&resolve_in(world, action, seed));
+            assert_eq!(with_condition, base);
         }
     }
 }

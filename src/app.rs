@@ -4,6 +4,7 @@ mod timer;
 mod ui;
 
 use crate::game::battle::{BattleEvent, BattleResult, check_battle_result};
+use crate::game::condition::create_conditions;
 use crate::game::enemies::{EnemyGroup, EnemyId, create_enemy_groups};
 use crate::game::party::create_party_data;
 use crate::game::skill::create_skills;
@@ -50,7 +51,12 @@ impl Default for App {
 impl App {
     /// 出現する敵のグループを指定して作る
     fn with_enemy_groups(enemy_groups: Vec<EnemyGroup>) -> Self {
-        let world = World::new(create_party_data(), create_skills(), enemy_groups);
+        let world = World::new(
+            create_party_data(),
+            create_skills(),
+            create_conditions(),
+            enemy_groups,
+        );
         let enemy_display_states = world
             .state
             .enemies()

@@ -1,5 +1,5 @@
 use crate::game::condition::{ConditionModifier, ModifierOperation, TargetAttribute};
-use crate::game::dice::{D20, D6};
+use crate::game::dice::{D6, D20};
 use crate::game::skill::{Check, Power};
 use crate::game::status::Status;
 use crate::game::world::Side;

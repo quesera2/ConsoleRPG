@@ -1,3 +1,4 @@
+use crate::game::condition::ActiveCondition;
 use crate::game::skill::{
     CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, SkillId, THUNDER_WAVE_SKILL_ID,
 };
@@ -72,6 +73,7 @@ pub(crate) struct PartyMember {
     pub(crate) vitals: Vitals,
     pub(super) status: Status,
     pub(super) is_dead: bool,
+    pub(super) conditions: Vec<ActiveCondition>,
 }
 
 impl PartyMember {
@@ -81,6 +83,7 @@ impl PartyMember {
             vitals: player_data.vitals,
             status: player_data.status,
             is_dead: false,
+            conditions: vec![],
         }
     }
 }

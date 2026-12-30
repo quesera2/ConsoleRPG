@@ -14,18 +14,24 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
     }]
 }
 
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) struct ActiveCondition {
+    pub(super) id: ConditionId,
+    pub(super) remaining_turns: u32,
+}
+
 #[derive(Copy, Clone, Hash, PartialOrd, Ord, Eq, PartialEq, Debug)]
 pub(crate) struct ConditionId(pub(super) u8);
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Condition {
-    id: ConditionId,
+    pub(super) id: ConditionId,
     /// 名称
-    name: String,
+    pub(super) name: String,
     /// 効果一覧
-    modifiers: Vec<ConditionModifier>,
+    pub(super) modifiers: Vec<ConditionModifier>,
     /// 継続ターン数
-    duration: u32,
+    pub(super) duration: u32,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]

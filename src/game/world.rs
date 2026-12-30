@@ -1,3 +1,4 @@
+use crate::game::condition::{ActiveCondition, Condition, ConditionId, ConditionModifier};
 use crate::game::enemies::{Enemy, EnemyGroup, EnemyGroupId, EnemyId};
 use crate::game::party::{PartyData, PartyMember, PartyMemberId};
 use crate::game::skill::{AttackMethod, Cost, Skill, SkillId};
@@ -112,14 +113,17 @@ impl World {
     pub(crate) fn new(
         party_data: Vec<PartyData>,
         skill_list: Vec<Skill>,
+        condition_list: Vec<Condition>,
         enemy_groups: Vec<EnemyGroup>,
     ) -> Self {
         let party_members = party_data.iter().map(PartyMember::new).collect();
         let skill_data = skill_list.into_iter().map(|s| (s.id, s)).collect();
+        let condition_data = condition_list.into_iter().map(|c| (c.id, c)).collect();
         Self {
             master: MasterData {
                 party_data,
                 skill_data,
+                condition_data,
             },
             state: BattleState {
                 party_members,
@@ -172,6 +176,16 @@ impl World {
             }
         }
     }
+
+    pub(super) fn condition_modifiers(&self, unit: GameUnit) -> Vec<ConditionModifier> {
+        self.state
+            .conditions(unit)
+            .iter()
+            .map(|c| self.master.condition(c.id))
+            .flat_map(|c| &c.modifiers)
+            .copied()
+            .collect()
+    }
 }
 
 /// 戦闘中に変わらないデータ
@@ -181,6 +195,8 @@ pub(super) struct MasterData {
     pub(super) party_data: Vec<PartyData>,
     /// スキルのマスターデータ
     skill_data: HashMap<SkillId, Skill>,
+    /// 状態異常のマスターデータ
+    condition_data: HashMap<ConditionId, Condition>,
 }
 
 impl MasterData {
@@ -197,6 +213,12 @@ impl MasterData {
         self.skill_data
             .get(&skill_id)
             .expect("マスターとして登録したスキルを指定するため、必ず存在する。")
+    }
+
+    pub(super) fn condition(&self, condition_id: ConditionId) -> &Condition {
+        self.condition_data
+            .get(&condition_id)
+            .expect("マスターとして登録した状態異常を指定するため、必ず存在する。")
     }
 }
 
@@ -271,6 +293,27 @@ impl BattleState {
         match unit {
             GameUnit::Party { member_id } => self.party_member(member_id).status,
             GameUnit::Enemy { enemy_id } => self.enemy(enemy_id).status,
+        }
+    }
+
+    /// 現在のステータス異常一覧を取得する
+    pub(super) fn conditions(&self, unit: GameUnit) -> &[ActiveCondition] {
+        match unit {
+            GameUnit::Party { member_id } => &self.party_member(member_id).conditions,
+            GameUnit::Enemy { enemy_id } => &self.enemy(enemy_id).conditions,
+        }
+    }
+
+    /// 現在のステータス異常一覧を変更可能な状態で取得する
+    ///
+    /// # Panics
+    /// 指定した `unit` が存在しない場合
+    pub(super) fn conditions_mut(&mut self, unit: GameUnit) -> Option<&mut Vec<ActiveCondition>> {
+        match unit {
+            GameUnit::Party { member_id } => self
+                .get_party_member_mut(member_id)
+                .map(|m| &mut m.conditions),
+            GameUnit::Enemy { enemy_id } => self.get_enemy_mut(enemy_id).map(|e| &mut e.conditions),
         }
     }
 
@@ -360,6 +403,9 @@ impl BattleState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::condition::{
+        BLESSED_ARMOR_CONDITION_ID, ModifierOperation, TargetAttribute, create_conditions,
+    };
     use crate::game::enemies::{EnemyGroupId, EnemyType};
     use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, create_skills};
     use crate::game::weapon::LONG_SWORD;
@@ -407,7 +453,12 @@ mod tests {
                 enemies: vec![Enemy::new(EnemyId(2), EnemyType::Slime, Some(2))],
             },
         ];
-        World::new(vec![party_data], create_skills(), enemy_groups)
+        World::new(
+            vec![party_data],
+            create_skills(),
+            create_conditions(),
+            enemy_groups,
+        )
     }
 
     /// グループごとの HP 一覧
@@ -748,5 +799,54 @@ mod tests {
         let group_ids: Vec<EnemyGroupId> =
             world.state.active_enemy_groups().map(|g| g.id).collect();
         assert_eq!(group_ids, vec![EnemyGroupId(1)]);
+    }
+
+    // --- 状態の補正 ---
+
+    fn blessed_armor() -> ActiveCondition {
+        ActiveCondition {
+            id: BLESSED_ARMOR_CONDITION_ID,
+            remaining_turns: 3,
+        }
+    }
+
+    #[test]
+    fn condition_modifiers_are_empty_without_conditions() {
+        let world = world();
+
+        assert_eq!(world.condition_modifiers(MEMBER), vec![]);
+        assert_eq!(world.condition_modifiers(enemy(0)), vec![]);
+    }
+
+    #[test]
+    fn condition_modifiers_come_from_master_data() {
+        // ブレスドアーマーは「受けるダメージ -2」。味方でも敵でも、かかっている本人だけに付く
+        for (unit, other) in [(MEMBER, enemy(1)), (enemy(1), enemy(0))] {
+            let mut world = world();
+            world
+                .state
+                .conditions_mut(unit)
+                .expect("存在するユニットを指定している")
+                .push(blessed_armor());
+
+            assert_eq!(
+                world.condition_modifiers(unit),
+                vec![ConditionModifier {
+                    target_attribute: TargetAttribute::DamageTaken,
+                    operation: ModifierOperation::Add,
+                    amount: -2,
+                }]
+            );
+            assert_eq!(world.condition_modifiers(other), vec![]);
+        }
+    }
+
+    #[test]
+    fn conditions_mut_of_unknown_unit_is_none() {
+        let mut world = world();
+        let unknown_member = PartyMemberId(99).into();
+
+        assert!(world.state.conditions_mut(enemy(99)).is_none());
+        assert!(world.state.conditions_mut(unknown_member).is_none());
     }
 }
