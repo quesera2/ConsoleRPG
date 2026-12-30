@@ -41,6 +41,8 @@ pub(crate) fn resolve_turn(
 ) -> VecDeque<BattleEvent> {
     let mut resolver = TurnResolver::new(world.clone(), rng);
 
+    //TODO: セットアッププロセス
+
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
         .state
@@ -52,7 +54,7 @@ pub(crate) fn resolve_turn(
         })
         .collect();
 
-    // イニシアチブ判定で行動順を並び替え
+    // イニシアチブプロセス
     let actions: Vec<GameAction> = resolver.order_by_initiative(
         party_game_actions
             .iter()
@@ -61,7 +63,7 @@ pub(crate) fn resolve_turn(
             .collect(),
     );
 
-    // それぞれの行動を適用する
+    // メインプロセス
     for action in actions {
         if resolver.world.state.is_dead(action.actor) {
             continue;
@@ -78,6 +80,11 @@ pub(crate) fn resolve_turn(
         }
     }
 
+    // クリンナッププロセス
+    if !resolver.is_battle_finished() {
+        resolver.cleanup();
+    }
+
     resolver.battle_event_queue
 }
 
@@ -88,6 +95,8 @@ pub(crate) enum BattleEvent {
         text: String,
         effect: Option<MessageEffect>,
     },
+    /// 戦闘効果のみ（エフェクトはださない）
+    Effect { effect: MessageEffect },
     /// 詳細メッセージ（２行目以降だけ）をクリア
     ClearDetails,
     /// メッセージをクリア
@@ -97,6 +106,10 @@ pub(crate) enum BattleEvent {
 impl BattleEvent {
     fn message(text: String, effect: Option<MessageEffect>) -> Self {
         BattleEvent::Message { text, effect }
+    }
+
+    fn effect(effect: MessageEffect) -> Self {
+        BattleEvent::Effect { effect }
     }
 }
 
@@ -119,10 +132,11 @@ pub(crate) fn check_battle_result(world: &World) -> Option<BattleResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::condition::create_conditions;
+    use crate::game::condition::{ActiveCondition, BLESSED_ARMOR_CONDITION_ID, create_conditions};
     use crate::game::enemies::create_one_enemy_group;
     use crate::game::party::create_party_data;
-    use crate::game::skill::create_skills;
+    use crate::game::skill::{FIRE_BOLT_SKILL_ID, create_skills};
+    use rand::SeedableRng;
 
     fn world() -> World {
         World::new(
@@ -212,5 +226,85 @@ mod tests {
             check_battle_result(&world),
             Some(BattleResult::Lose)
         ));
+    }
+
+    // --- ターンの解決とクリンナップ ---
+
+    const HERO: PartyMemberId = PartyMemberId(1);
+    const SAGE: PartyMemberId = PartyMemberId(2);
+
+    /// ゆうしゃに、このターンで切れるブレスドアーマーがかかっている World
+    fn world_with_expiring_condition() -> World {
+        let mut world = world();
+        world
+            .state
+            .conditions_mut(HERO.into())
+            .expect("存在するユニットを指定している")
+            .push(ActiveCondition {
+                id: BLESSED_ARMOR_CONDITION_ID,
+                remaining_turns: 1,
+            });
+        world
+    }
+
+    /// けんじゃがファイアボルト（必ず 2〜12 のダメージ）を唱えるターンを解決する
+    fn resolve_fire_bolt_turn(world: &World, seed: u64) -> VecDeque<BattleEvent> {
+        let action = GameAction {
+            actor: SAGE.into(),
+            skill_id: FIRE_BOLT_SKILL_ID,
+            selection: Selection::EnemyGroup(EnemyGroupId(0)),
+        };
+        resolve_turn(world, &[action], &mut StdRng::seed_from_u64(seed))
+    }
+
+    fn is_tick_condition(event: &BattleEvent) -> bool {
+        matches!(
+            event,
+            BattleEvent::Message {
+                effect: Some(MessageEffect::TickCondition { .. }),
+                ..
+            } | BattleEvent::Effect {
+                effect: MessageEffect::TickCondition { .. }
+            }
+        )
+    }
+
+    #[test]
+    fn turn_ends_with_cleanup_while_battle_continues() {
+        // スライムの HP は 15 なので、ファイアボルト1発では決着しない
+        for seed in 0..20 {
+            let events = resolve_fire_bolt_turn(&world_with_expiring_condition(), seed);
+
+            assert!(events.back().is_some_and(is_tick_condition));
+            assert_eq!(events.iter().filter(|e| is_tick_condition(e)).count(), 1);
+        }
+    }
+
+    #[test]
+    fn cleanup_is_skipped_when_battle_is_finished() {
+        // 残り1体の HP を 1 にして、ファイアボルトで必ず決着させる
+        let mut world = world_with_expiring_condition();
+        for id in [1, 2] {
+            world.state.apply(MessageEffect::Defeat {
+                unit: EnemyId(id).into(),
+            });
+        }
+        world.state.apply(MessageEffect::Damage {
+            unit: EnemyId(0).into(),
+            amount: 14,
+        });
+
+        for seed in 0..20 {
+            let events = resolve_fire_bolt_turn(&world, seed);
+
+            assert!(matches!(
+                events.back(),
+                Some(BattleEvent::Message {
+                    effect: Some(MessageEffect::Defeat { .. }),
+                    ..
+                })
+            ));
+            assert!(!events.iter().any(is_tick_condition));
+        }
     }
 }

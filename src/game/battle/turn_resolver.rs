@@ -1,5 +1,6 @@
 use crate::game::battle::rule::{AttackResult, attack, choose_target, heal, initiative};
 use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_result};
+use crate::game::condition::{ActiveCondition, ConditionId};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
 use crate::game::skill::{Check, Cost, Effect, Power, SkillId, TargetScope};
@@ -208,6 +209,26 @@ impl<'a> TurnResolver<'a> {
         );
     }
 
+    /// 状態異常の解消イベントを積む
+    fn push_condition_expired_message(&mut self, unit: GameUnit, condition_id: ConditionId) {
+        let actor_name = self.world.name(unit);
+        let condition = self.world.master.condition(condition_id);
+        let message = condition.format_expired_message(&actor_name);
+        let effect = MessageEffect::TickCondition { unit, condition_id };
+
+        self.push_clear_all_event();
+        self.push_message_event(message, Some(effect));
+    }
+
+    /// 状態異常のターン数減少イベントを積む
+    fn push_condition_decrement_event(&mut self, unit: GameUnit, condition_id: ConditionId) {
+        let effect = MessageEffect::TickCondition { unit, condition_id };
+        self.world.state.apply(effect);
+
+        self.battle_event_queue
+            .push_back(BattleEvent::effect(effect));
+    }
+
     /// スキルの選択範囲と `action` の選択範囲の組み合わせから、実際に影響が及ぶ範囲を返す
     #[must_use]
     fn find_targets(&mut self, action: GameAction) -> Vec<GameUnit> {
@@ -305,6 +326,25 @@ impl<'a> TurnResolver<'a> {
             .min_by_key(|e| e.vitals.hp.current)
             .expect("有効なグループには、必ず生きている敵がいる")
             .id
+    }
+
+    /// クリンナッププロセス
+    pub(super) fn cleanup(&mut self) {
+        let targets: Vec<(GameUnit, ActiveCondition)> = self
+            .world
+            .state
+            .living_units()
+            .flat_map(|u| self.world.state.conditions(u).iter().map(move |c| (u, *c)))
+            .collect();
+
+        for (unit, condition) in targets {
+            if condition.expires_next() {
+                // このターンで効果が切れる場合はメッセージを表示
+                self.push_condition_expired_message(unit, condition.id);
+            } else {
+                self.push_condition_decrement_event(unit, condition.id);
+            }
+        }
     }
 }
 
@@ -405,7 +445,9 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 BattleEvent::Message { text, .. } => Some(text.as_str()),
-                BattleEvent::ClearAll | BattleEvent::ClearDetails => None,
+                BattleEvent::Effect { .. } | BattleEvent::ClearAll | BattleEvent::ClearDetails => {
+                    None
+                }
             })
             .collect()
     }
@@ -618,7 +660,7 @@ mod tests {
     // --- 状態の補正 ---
 
     /// ブレスドアーマー（受けるダメージ -2）が `unit` にかかっている World
-    fn world_with_blessed_armor(unit: GameUnit) -> World {
+    fn world_with_blessed_armor(unit: GameUnit, remaining_turns: u32) -> World {
         let mut world = world();
         world
             .state
@@ -626,7 +668,7 @@ mod tests {
             .expect("存在するユニットを指定している")
             .push(ActiveCondition {
                 id: BLESSED_ARMOR_CONDITION_ID,
-                remaining_turns: 3,
+                remaining_turns,
             });
         world
     }
@@ -651,7 +693,7 @@ mod tests {
         for seed in 0..100 {
             let action = action(SAGE, FIRE_BOLT_SKILL_ID);
             let base = total_damage(&resolve_one(action, seed));
-            let world = world_with_blessed_armor(enemy(0));
+            let world = world_with_blessed_armor(enemy(0), 3);
             let reduced = total_damage(&resolve_in(world, action, seed));
             assert_eq!(reduced, base.saturating_sub(2));
         }
@@ -663,9 +705,135 @@ mod tests {
         for seed in 0..100 {
             let action = action(SAGE, FIRE_BOLT_SKILL_ID);
             let base = total_damage(&resolve_one(action, seed));
-            let world = world_with_blessed_armor(SAGE.into());
+            let world = world_with_blessed_armor(SAGE.into(), 3);
             let with_condition = total_damage(&resolve_in(world, action, seed));
             assert_eq!(with_condition, base);
         }
+    }
+
+    // --- クリンナッププロセス ---
+
+    /// クリンナップだけを行い、積まれたイベントを返す
+    fn cleanup_in(world: World) -> VecDeque<BattleEvent> {
+        let mut rng = StdRng::seed_from_u64(0);
+        let mut resolver = TurnResolver::new(world, &mut rng);
+        resolver.cleanup();
+        resolver.battle_event_queue
+    }
+
+    /// イベントに付いている効果の一覧（イベントの順）
+    fn effects(events: &VecDeque<BattleEvent>) -> Vec<MessageEffect> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message { effect, .. } => *effect,
+                BattleEvent::Effect { effect } => Some(*effect),
+                BattleEvent::ClearAll | BattleEvent::ClearDetails => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cleanup_without_conditions_pushes_nothing() {
+        assert!(cleanup_in(world()).is_empty());
+    }
+
+    #[test]
+    fn cleanup_ticks_silently_while_condition_continues() {
+        let events = cleanup_in(world_with_blessed_armor(HERO.into(), 2));
+
+        assert_eq!(texts(&events), Vec::<&str>::new());
+        assert_eq!(
+            effects(&events),
+            vec![MessageEffect::TickCondition {
+                unit: HERO.into(),
+                condition_id: BLESSED_ARMOR_CONDITION_ID,
+            }]
+        );
+    }
+
+    #[test]
+    fn cleanup_shows_message_when_condition_expires() {
+        let events = cleanup_in(world_with_blessed_armor(HERO.into(), 1));
+
+        assert_eq!(
+            texts(&events),
+            vec!["ゆうしゃのブレスドアーマーのこうかがきえた！"]
+        );
+        assert_eq!(
+            effects(&events),
+            vec![MessageEffect::TickCondition {
+                unit: HERO.into(),
+                condition_id: BLESSED_ARMOR_CONDITION_ID,
+            }]
+        );
+    }
+
+    #[test]
+    fn cleanup_skips_dead_unit() {
+        let mut world = world_with_blessed_armor(enemy(0), 1);
+        world.state.apply(MessageEffect::Defeat { unit: enemy(0) });
+
+        assert!(cleanup_in(world).is_empty());
+    }
+
+    #[test]
+    fn condition_expires_after_its_duration_through_events() {
+        // App と同じように、イベントの効果だけを本物の World に適用して3ターン進める
+        let mut world = world_with_blessed_armor(enemy(0), 3);
+        let mut message_counts = vec![];
+        for _ in 0..3 {
+            let events = cleanup_in(world.clone());
+            message_counts.push(texts(&events).len());
+            for effect in effects(&events) {
+                world.state.apply(effect);
+            }
+        }
+
+        // メッセージが出るのは、切れる3ターン目だけ
+        assert_eq!(message_counts, vec![0, 0, 1]);
+        assert!(world.state.conditions(enemy(0)).is_empty());
+    }
+
+    #[test]
+    fn cleanup_puts_page_break_before_each_expired_message() {
+        // 2人同時に切れても、1人ずつ改ページして表示する
+        let mut world = world_with_blessed_armor(HERO.into(), 1);
+        world
+            .state
+            .conditions_mut(SAGE.into())
+            .expect("存在するユニットを指定している")
+            .push(ActiveCondition {
+                id: BLESSED_ARMOR_CONDITION_ID,
+                remaining_turns: 1,
+            });
+
+        let events = cleanup_in(world);
+
+        assert_eq!(events.len(), 4);
+        assert!(matches!(events[0], BattleEvent::ClearAll));
+        assert!(matches!(events[1], BattleEvent::Message { .. }));
+        assert!(matches!(events[2], BattleEvent::ClearAll));
+        assert!(matches!(events[3], BattleEvent::Message { .. }));
+    }
+
+    #[test]
+    fn cleanup_does_not_break_page_while_condition_continues() {
+        let events = cleanup_in(world_with_blessed_armor(HERO.into(), 2));
+
+        assert!(!events.iter().any(|e| matches!(e, BattleEvent::ClearAll)));
+    }
+
+    #[test]
+    fn cleanup_ticks_working_world_once() {
+        // イベントを積むだけでなく、作業用の World も1ターン分だけ進む
+        let mut rng = StdRng::seed_from_u64(0);
+        let mut resolver = TurnResolver::new(world_with_blessed_armor(HERO.into(), 3), &mut rng);
+
+        resolver.cleanup();
+
+        let conditions = resolver.world.state.conditions(HERO.into());
+        assert_eq!(conditions.len(), 1);
+        assert_eq!(conditions[0].remaining_turns, 2);
     }
 }

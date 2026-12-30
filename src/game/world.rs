@@ -51,6 +51,11 @@ pub(crate) enum MessageEffect {
     Defeat { unit: GameUnit },
     /// コストの支払い
     PayCost { unit: GameUnit, cost: Cost },
+    /// 状態異常のターン減少
+    TickCondition {
+        unit: GameUnit,
+        condition_id: ConditionId,
+    },
 }
 
 impl MessageEffect {
@@ -59,7 +64,8 @@ impl MessageEffect {
             MessageEffect::Damage { unit, .. }
             | MessageEffect::Heal { unit, .. }
             | MessageEffect::Defeat { unit }
-            | MessageEffect::PayCost { unit, .. } => *unit,
+            | MessageEffect::PayCost { unit, .. }
+            | MessageEffect::TickCondition { unit, .. } => *unit,
         }
     }
 }
@@ -94,7 +100,7 @@ impl HpChangedReason {
                     None
                 }
             }
-            MessageEffect::Defeat { .. } => None,
+            MessageEffect::Defeat { .. } | MessageEffect::TickCondition { .. } => None,
         }
     }
 }
@@ -231,6 +237,13 @@ pub(crate) struct BattleState {
 }
 
 impl BattleState {
+    /// 生存しているすべての敵味方を返す
+    pub(super) fn living_units(&self) -> impl Iterator<Item = GameUnit> {
+        self.living_members()
+            .map(|m| GameUnit::from(m.id))
+            .chain(self.living_enemies().map(|e| GameUnit::from(e.id)))
+    }
+
     pub(crate) fn active_enemy_groups(&self) -> impl Iterator<Item = &EnemyGroup> {
         self.enemy_groups.iter().filter(|g| !g.is_terminated())
     }
@@ -352,6 +365,16 @@ impl BattleState {
                             vitals.hp = vitals.hp.decrease(hp_cost);
                         }
                     }
+                }
+            }
+            MessageEffect::TickCondition { unit, condition_id } => {
+                if let Some(conditions) = self.conditions_mut(unit) {
+                    conditions.retain_mut(|c| {
+                        if c.id == condition_id {
+                            c.remaining_turns = c.remaining_turns.saturating_sub(1);
+                        }
+                        c.remaining_turns > 0
+                    });
                 }
             }
         }
@@ -848,5 +871,74 @@ mod tests {
 
         assert!(world.state.conditions_mut(enemy(99)).is_none());
         assert!(world.state.conditions_mut(unknown_member).is_none());
+    }
+
+    // --- 状態のターン減少 ---
+
+    /// 敵 0 にかかっている状態の残りターン
+    fn remaining_turns(world: &World) -> Vec<u32> {
+        world
+            .state
+            .conditions(enemy(0))
+            .iter()
+            .map(|c| c.remaining_turns)
+            .collect()
+    }
+
+    fn add_condition(world: &mut World, condition: ActiveCondition) {
+        world
+            .state
+            .conditions_mut(enemy(0))
+            .expect("存在するユニットを指定している")
+            .push(condition);
+    }
+
+    fn tick_blessed_armor(unit: GameUnit) -> MessageEffect {
+        MessageEffect::TickCondition {
+            unit,
+            condition_id: BLESSED_ARMOR_CONDITION_ID,
+        }
+    }
+
+    #[test]
+    fn tick_condition_decreases_remaining_turns_until_removed() {
+        let mut world = world();
+        add_condition(&mut world, blessed_armor());
+
+        world.state.apply(tick_blessed_armor(enemy(0)));
+        assert_eq!(remaining_turns(&world), vec![2]);
+
+        world.state.apply(tick_blessed_armor(enemy(0)));
+        assert_eq!(remaining_turns(&world), vec![1]);
+
+        world.state.apply(tick_blessed_armor(enemy(0)));
+        assert_eq!(remaining_turns(&world), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn tick_condition_keeps_other_conditions() {
+        // 残り1ターンの別の状態があっても、指定した状態だけが減る
+        let mut world = world();
+        let other = ActiveCondition {
+            id: ConditionId(99),
+            remaining_turns: 1,
+        };
+        add_condition(&mut world, other);
+        add_condition(&mut world, blessed_armor());
+
+        world.state.apply(tick_blessed_armor(enemy(0)));
+
+        assert_eq!(remaining_turns(&world), vec![1, 2]);
+    }
+
+    #[test]
+    fn tick_condition_of_unknown_or_other_unit_is_ignored() {
+        let mut world = world();
+        add_condition(&mut world, blessed_armor());
+
+        world.state.apply(tick_blessed_armor(enemy(99)));
+        world.state.apply(tick_blessed_armor(enemy(1)));
+
+        assert_eq!(remaining_turns(&world), vec![3]);
     }
 }

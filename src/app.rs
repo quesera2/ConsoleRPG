@@ -31,6 +31,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
 const INITIAL_MESSAGE_INTERVAL: Duration = Duration::from_millis(200);
 const MESSAGE_INTERVAL: Duration = Duration::from_millis(400);
 const PAGE_BREAK_INTERVAL: Duration = Duration::from_millis(600);
+const INTERVAL_NONE: Duration = Duration::from_millis(0);
 
 pub struct App {
     world: World,
@@ -214,6 +215,7 @@ impl DisplayBattleMessage {
                     MESSAGE_INTERVAL
                 }
                 Some(BattleEvent::ClearAll) => PAGE_BREAK_INTERVAL,
+                Some(BattleEvent::Effect { .. }) => INTERVAL_NONE,
             }
         };
         if self.show_next || now.duration_since(self.last_shown_at) <= wait_time {
@@ -235,6 +237,7 @@ impl DisplayBattleMessage {
                 self.last_shown_at = now;
                 None
             }
+            Some(BattleEvent::Effect { effect }) => Some(effect),
             None => {
                 self.show_next = true;
                 self.blink_timer = BlinkTimer::start();
@@ -1213,6 +1216,37 @@ mod tests {
 
         app.update(base + MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0, vec!["となえた！"]);
+    }
+
+    #[test]
+    fn update_applies_effect_only_event_without_waiting() {
+        let (mut app, base) = display_message_app(
+            vec![
+                BattleEvent::Effect {
+                    effect: MessageEffect::Damage {
+                        unit: first_enemy(),
+                        amount: 5,
+                    },
+                },
+                BattleEvent::Message {
+                    text: "2行目".to_string(),
+                    effect: None,
+                },
+            ],
+            vec!["1行目"],
+        );
+        let full_hp = app.world.state.hp(first_enemy()).current;
+
+        // 待たずに効果だけが反映され、行は増えない
+        app.update(base + ONE_MS);
+        assert_eq!(app.world.state.hp(first_enemy()).current, full_hp - 5);
+        assert_eq!(shown(&app).0, vec!["1行目"]);
+
+        // 次の行の待ち時間は、1行目が出た時刻から数えたまま
+        app.update(base + MESSAGE_INTERVAL);
+        assert_eq!(shown(&app).0, vec!["1行目"]);
+        app.update(base + MESSAGE_INTERVAL + ONE_MS);
+        assert_eq!(shown(&app).0, vec!["1行目", "2行目"]);
     }
 
     #[test]
