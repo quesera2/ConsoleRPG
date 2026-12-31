@@ -95,7 +95,7 @@ pub(crate) enum BattleEvent {
         text: String,
         effect: Option<MessageEffect>,
     },
-    /// 戦闘効果のみ（エフェクトはださない）
+    /// 戦闘効果のみ（メッセージはださない）
     Effect { effect: MessageEffect },
     /// 詳細メッセージ（２行目以降だけ）をクリア
     ClearDetails,

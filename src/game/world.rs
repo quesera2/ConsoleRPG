@@ -310,6 +310,9 @@ impl BattleState {
     }
 
     /// 現在のステータス異常一覧を取得する
+    ///
+    /// # Panics
+    /// 指定した `unit` が存在しない場合
     pub(super) fn conditions(&self, unit: GameUnit) -> &[ActiveCondition] {
         match unit {
             GameUnit::Party { member_id } => &self.party_member(member_id).conditions,
@@ -318,9 +321,6 @@ impl BattleState {
     }
 
     /// 現在のステータス異常一覧を変更可能な状態で取得する
-    ///
-    /// # Panics
-    /// 指定した `unit` が存在しない場合
     pub(super) fn conditions_mut(&mut self, unit: GameUnit) -> Option<&mut Vec<ActiveCondition>> {
         match unit {
             GameUnit::Party { member_id } => self

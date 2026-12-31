@@ -31,7 +31,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(1000 / TICK_RATE);
 const INITIAL_MESSAGE_INTERVAL: Duration = Duration::from_millis(200);
 const MESSAGE_INTERVAL: Duration = Duration::from_millis(400);
 const PAGE_BREAK_INTERVAL: Duration = Duration::from_millis(600);
-const INTERVAL_NONE: Duration = Duration::from_millis(0);
+const INTERVAL_NONE: Duration = Duration::ZERO;
 
 pub struct App {
     world: World,
