@@ -85,8 +85,22 @@ impl App {
     }
 
     fn update(&mut self, now: Instant) {
-        if let Some(effect) = self.advance_message(now) {
-            self.apply_effect(effect, now);
+        match &mut self.battle_phase {
+            BattlePhase::DisplayBattleMessage(display_message) => {
+                display_message.advance(now, |effect| {
+                    Self::apply_effect(
+                        &mut self.world,
+                        &mut self.party_display_state,
+                        &mut self.enemy_display_states,
+                        effect,
+                        now,
+                    )
+                })
+            }
+            BattlePhase::PartyCommandSelect(_)
+            | BattlePhase::MemberCommandInput(_)
+            | BattlePhase::DisplayBattleResult(_)
+            | BattlePhase::Finished => {}
         }
 
         for enemy in self.world.state.enemies() {
@@ -96,34 +110,28 @@ impl App {
         }
     }
 
-    /// 戦闘メッセージを1行進め、Effect が存在した場合にそれを返す
-    /// メッセージ表示以外の BattlePhase では None を返す
-    fn advance_message(&mut self, now: Instant) -> Option<MessageEffect> {
-        match &mut self.battle_phase {
-            BattlePhase::DisplayBattleMessage(display_message) => display_message.advance(now),
-            BattlePhase::PartyCommandSelect(_)
-            | BattlePhase::MemberCommandInput(_)
-            | BattlePhase::DisplayBattleResult(_)
-            | BattlePhase::Finished => None,
-        }
-    }
-
-    fn apply_effect(&mut self, effect: MessageEffect, now: Instant) {
+    fn apply_effect(
+        world: &mut World,
+        party_display_state: &mut PartyDisplayState,
+        enemy_display_states: &mut HashMap<EnemyId, EnemyDisplayState>,
+        effect: MessageEffect,
+        now: Instant,
+    ) {
         let target = effect.target();
 
         // Effect を反映する前後の状態を保持しておき、変化が起きたらその時間を保持する
-        let previous_hp = self.world.state.hp(target);
-        self.world.state.apply(effect);
-        let after_hp = self.world.state.hp(target);
+        let previous_hp = world.state.hp(target);
+        world.state.apply(effect);
+        let after_hp = world.state.hp(target);
 
         let reason = HpChangedReason::between(previous_hp.current, after_hp.current, effect);
         if let Some(reason) = reason {
             match target {
                 GameUnit::Party { .. } => {
-                    self.party_display_state.record_hp_change(reason, now);
+                    party_display_state.record_hp_change(reason, now);
                 }
                 GameUnit::Enemy { enemy_id } => {
-                    let display_state = self.enemy_display_states.state_mut(enemy_id);
+                    let display_state = enemy_display_states.state_mut(enemy_id);
                     display_state.record_hp_change(reason, now);
                 }
             }
@@ -205,43 +213,40 @@ impl DisplayBattleMessage {
         }
     }
 
-    /// 時間が来ていればメッセージを1行進め、そのメッセージに Effect があれば返す
-    fn advance(&mut self, now: Instant) -> Option<MessageEffect> {
-        let wait_time = if self.messages.is_empty() {
-            INITIAL_MESSAGE_INTERVAL
-        } else {
-            match self.pending_events.front() {
-                Some(BattleEvent::Message { .. }) | Some(BattleEvent::ClearDetails) | None => {
-                    MESSAGE_INTERVAL
-                }
-                Some(BattleEvent::ClearAll) => PAGE_BREAK_INTERVAL,
-                Some(BattleEvent::Effect { .. }) => INTERVAL_NONE,
+    /// 時間が来ていればメッセージを1行進める
+    fn advance(&mut self, now: Instant, apply_effect: impl FnOnce(MessageEffect)) {
+        let is_screen_empty = self.messages.is_empty();
+        let wait_time = match (self.pending_events.front(), is_screen_empty) {
+            (Some(BattleEvent::Message { .. }), true) => INITIAL_MESSAGE_INTERVAL,
+            (Some(BattleEvent::ClearDetails | BattleEvent::ClearAll) | None, true) => INTERVAL_NONE,
+            (Some(BattleEvent::Message { .. } | BattleEvent::ClearDetails) | None, false) => {
+                MESSAGE_INTERVAL
             }
+            (Some(BattleEvent::ClearAll), false) => PAGE_BREAK_INTERVAL,
+            (Some(BattleEvent::Effect { .. }), _) => INTERVAL_NONE,
         };
         if self.show_next || now.duration_since(self.last_shown_at) <= wait_time {
-            return None;
+            return;
         }
         match self.pending_events.pop_front() {
-            Some(BattleEvent::Message { text, effect }) => {
+            Some(BattleEvent::Message { text }) => {
                 self.messages.push(text);
                 self.last_shown_at = now;
-                effect
             }
             Some(BattleEvent::ClearDetails) => {
                 self.messages.truncate(1);
                 self.last_shown_at = now;
-                None
             }
             Some(BattleEvent::ClearAll) => {
                 self.messages.clear();
                 self.last_shown_at = now;
-                None
             }
-            Some(BattleEvent::Effect { effect }) => Some(effect),
+            Some(BattleEvent::Effect { effect }) => {
+                apply_effect(effect);
+            }
             None => {
                 self.show_next = true;
                 self.blink_timer = BlinkTimer::start();
-                None
             }
         }
     }
@@ -1049,7 +1054,6 @@ mod tests {
             battle_phase: BattlePhase::DisplayBattleMessage(DisplayBattleMessage {
                 pending_events: VecDeque::from([BattleEvent::Message {
                     text: "つぎ".to_string(),
-                    effect: None,
                 }]),
                 messages: vec!["メッセージ".to_string()],
                 blink_timer: BlinkTimer::start(),
@@ -1112,7 +1116,6 @@ mod tests {
         let (mut app, base) = display_message_app(
             vec![BattleEvent::Message {
                 text: "1行目".to_string(),
-                effect: None,
             }],
             vec![],
         );
@@ -1129,7 +1132,6 @@ mod tests {
         let (mut app, base) = display_message_app(
             vec![BattleEvent::Message {
                 text: "2行目".to_string(),
-                effect: None,
             }],
             vec!["1行目"],
         );
@@ -1160,7 +1162,6 @@ mod tests {
                 BattleEvent::ClearAll,
                 BattleEvent::Message {
                     text: "次のページ".to_string(),
-                    effect: None,
                 },
             ],
             vec!["1行目", "2行目"],
@@ -1186,7 +1187,6 @@ mod tests {
                 BattleEvent::ClearDetails,
                 BattleEvent::Message {
                     text: "2体目".to_string(),
-                    effect: None,
                 },
             ],
             vec!["となえた！", "1体目"],
@@ -1230,7 +1230,6 @@ mod tests {
                 },
                 BattleEvent::Message {
                     text: "2行目".to_string(),
-                    effect: None,
                 },
             ],
             vec!["1行目"],
@@ -1250,19 +1249,21 @@ mod tests {
     }
 
     #[test]
-    fn update_applies_effect_when_line_is_shown() {
+    fn update_applies_effect_event_just_before_its_line() {
+        // TurnResolver は「効果 → メッセージ」の順に積む
         let (mut app, base) = display_message_app(
             vec![
                 BattleEvent::Message {
                     text: "ゆうしゃのこうげき！".to_string(),
-                    effect: None,
+                },
+                BattleEvent::Effect {
+                    effect: MessageEffect::Damage {
+                        unit: first_enemy(),
+                        amount: 5,
+                    },
                 },
                 BattleEvent::Message {
                     text: "スライムＡに5のダメージを与えた！".to_string(),
-                    effect: Some(MessageEffect::Damage {
-                        unit: first_enemy(),
-                        amount: 5,
-                    }),
                 },
             ],
             vec![],
@@ -1275,10 +1276,65 @@ mod tests {
         assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
         assert_eq!(app.world.state.hp(first_enemy()).current, full_hp);
 
-        // ダメージの行が出た瞬間に HP が減る
+        // 効果は待ち時間なしで、次の更新で反映される（ダメージの行はまだ出ない）
+        app.update(first_shown_at + ONE_MS);
+        assert_eq!(app.world.state.hp(first_enemy()).current, full_hp - 5);
+        assert_eq!(shown(&app).0.len(), 1);
+
+        // ダメージの行は、1行目から数えた待ち時間のあとに出る
         app.update(first_shown_at + MESSAGE_INTERVAL + ONE_MS);
         assert_eq!(shown(&app).0.len(), 2);
+    }
+
+    #[test]
+    fn update_clears_empty_screen_without_waiting() {
+        // 画面が空のときの改ページは、待たずに処理する（ぼうぎょの効果だけが先に積まれたターンなど）
+        let (mut app, base) = display_message_app(
+            vec![
+                BattleEvent::ClearAll,
+                BattleEvent::Message {
+                    text: "1行目".to_string(),
+                },
+            ],
+            vec![],
+        );
+
+        let cleared_at = base + ONE_MS;
+        app.update(cleared_at);
+
+        // 1行目は、改ページを処理した時刻から1行目用の待ち時間で出る
+        app.update(cleared_at + INITIAL_MESSAGE_INTERVAL);
+        assert_eq!(shown(&app).0, Vec::<String>::new());
+        app.update(cleared_at + INITIAL_MESSAGE_INTERVAL + ONE_MS);
+        assert_eq!(shown(&app).0, vec!["1行目"]);
+    }
+
+    #[test]
+    fn update_applies_effect_on_empty_screen_without_waiting() {
+        let (mut app, base) = display_message_app(
+            vec![BattleEvent::Effect {
+                effect: MessageEffect::Damage {
+                    unit: first_enemy(),
+                    amount: 5,
+                },
+            }],
+            vec![],
+        );
+        let full_hp = app.world.state.hp(first_enemy()).current;
+
+        app.update(base + ONE_MS);
+
         assert_eq!(app.world.state.hp(first_enemy()).current, full_hp - 5);
+        assert_eq!(shown(&app).0, Vec::<String>::new());
+    }
+
+    #[test]
+    fn update_shows_next_mark_on_empty_screen_without_waiting() {
+        let (mut app, base) = display_message_app(vec![], vec![]);
+
+        app.update(base + ONE_MS);
+
+        assert!(shown(&app).1);
     }
 
     /// 先頭の敵（`App::default` と同じデータの1体目）

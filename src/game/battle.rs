@@ -43,7 +43,8 @@ pub(crate) fn resolve_turn(
 ) -> VecDeque<BattleEvent> {
     let mut resolver = TurnResolver::new(world.clone(), rng);
 
-    //TODO: セットアッププロセス
+    // セットアッププロセス
+    resolver.setup_process(party_game_actions);
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
@@ -57,7 +58,7 @@ pub(crate) fn resolve_turn(
         .collect();
 
     // イニシアチブプロセス
-    let actions: Vec<GameAction> = resolver.order_by_initiative(
+    let actions: Vec<GameAction> = resolver.initiative_process(
         party_game_actions
             .iter()
             .copied()
@@ -66,26 +67,10 @@ pub(crate) fn resolve_turn(
     );
 
     // メインプロセス
-    for action in actions {
-        if resolver.world.state.is_dead(action.actor) {
-            continue;
-        }
-
-        if resolver.has_events() {
-            resolver.push_clear_all_event();
-        }
-
-        resolver.resolve_action(action);
-
-        if resolver.is_battle_finished() {
-            break;
-        }
-    }
+    resolver.main_process(&actions);
 
     // クリンナッププロセス
-    if !resolver.is_battle_finished() {
-        resolver.cleanup();
-    }
+    resolver.cleanup_process();
 
     resolver.battle_event_queue
 }
@@ -93,11 +78,8 @@ pub(crate) fn resolve_turn(
 /// 戦闘の解決で積まれ、App が1つずつ表示するイベント
 pub(crate) enum BattleEvent {
     /// 戦闘メッセージ
-    Message {
-        text: String,
-        effect: Option<MessageEffect>,
-    },
-    /// 戦闘効果のみ（メッセージはださない）
+    Message { text: String },
+    /// 戦闘効果
     Effect { effect: MessageEffect },
     /// 詳細メッセージ（２行目以降だけ）をクリア
     ClearDetails,
@@ -106,8 +88,8 @@ pub(crate) enum BattleEvent {
 }
 
 impl BattleEvent {
-    fn message(text: String, effect: Option<MessageEffect>) -> Self {
-        BattleEvent::Message { text, effect }
+    fn message(text: String) -> Self {
+        BattleEvent::Message { text }
     }
 
     fn effect(effect: MessageEffect) -> Self {
@@ -134,10 +116,12 @@ pub(crate) fn check_battle_result(world: &World) -> Option<BattleResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::condition::{ActiveCondition, BLESSED_ARMOR_CONDITION_ID, create_conditions};
+    use crate::game::condition::{
+        ActiveCondition, BLESSED_ARMOR_CONDITION_ID, GUARD_CONDITION_ID, create_conditions,
+    };
     use crate::game::enemies::create_one_enemy_group;
     use crate::game::party::create_party_data;
-    use crate::game::skill::{FIRE_BOLT_SKILL_ID, create_skills};
+    use crate::game::skill::{FIRE_BOLT_SKILL_ID, GUARD_SKILL_ID, create_skills};
     use rand::SeedableRng;
 
     fn world() -> World {
@@ -259,14 +243,19 @@ mod tests {
         resolve_turn(world, &[action], &mut StdRng::seed_from_u64(seed))
     }
 
+    /// 最後に積まれた効果
+    fn last_effect(events: &VecDeque<BattleEvent>) -> Option<&MessageEffect> {
+        events.iter().rev().find_map(|e| match e {
+            BattleEvent::Effect { effect } => Some(effect),
+            _ => None,
+        })
+    }
+
     fn is_tick_condition(event: &BattleEvent) -> bool {
         matches!(
             event,
-            BattleEvent::Message {
-                effect: Some(MessageEffect::UpdateCondition { .. }),
-                ..
-            } | BattleEvent::Effect {
-                effect: MessageEffect::UpdateCondition { .. }
+            BattleEvent::Effect {
+                effect: MessageEffect::UpdateCondition { .. },
             }
         )
     }
@@ -277,7 +266,10 @@ mod tests {
         for seed in 0..20 {
             let events = resolve_fire_bolt_turn(&world_with_expiring_condition(), seed);
 
-            assert!(events.back().is_some_and(is_tick_condition));
+            assert!(matches!(
+                last_effect(&events),
+                Some(MessageEffect::UpdateCondition { .. })
+            ));
             assert_eq!(events.iter().filter(|e| is_tick_condition(e)).count(), 1);
         }
     }
@@ -300,13 +292,98 @@ mod tests {
             let events = resolve_fire_bolt_turn(&world, seed);
 
             assert!(matches!(
-                events.back(),
-                Some(BattleEvent::Message {
-                    effect: Some(MessageEffect::Defeat { .. }),
-                    ..
-                })
+                last_effect(&events),
+                Some(MessageEffect::Defeat { .. })
             ));
             assert!(!events.iter().any(is_tick_condition));
+        }
+    }
+    // --- ぼうぎょ ---
+
+    /// 味方2人がぼうぎょするターンを解決する
+    fn resolve_guard_turn(seed: u64) -> VecDeque<BattleEvent> {
+        let guard = |member: PartyMemberId| GameAction {
+            actor: member.into(),
+            skill_id: GUARD_SKILL_ID,
+            selection: Selection::MySelf,
+        };
+        resolve_turn(
+            &world(),
+            &[guard(HERO), guard(SAGE)],
+            &mut StdRng::seed_from_u64(seed),
+        )
+    }
+
+    fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn effects(events: &VecDeque<BattleEvent>) -> Vec<MessageEffect> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Effect { effect } => Some(*effect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn guard_update(member: PartyMemberId, remaining_turns: u32) -> MessageEffect {
+        MessageEffect::UpdateCondition {
+            unit: member.into(),
+            id: GUARD_CONDITION_ID,
+            remaining_turns,
+        }
+    }
+
+    #[test]
+    fn guard_message_appears_once_in_action_order() {
+        for seed in 0..20 {
+            let events = resolve_guard_turn(seed);
+            let texts = texts(&events);
+
+            for message in [
+                "ゆうしゃはみをまもっている！",
+                "けんじゃはみをまもっている！",
+            ] {
+                assert_eq!(texts.iter().filter(|t| **t == message).count(), 1);
+            }
+            // かかったとき・切れたときのメッセージがないので、空の行は出ない
+            assert!(!texts.contains(&""));
+        }
+    }
+
+    #[test]
+    fn guard_is_applied_in_setup_before_any_action() {
+        // 最初の2つの効果は、セットアップでかかるぼうぎょ
+        let events = resolve_guard_turn(0);
+
+        assert_eq!(
+            effects(&events)[..2],
+            [guard_update(HERO, 1), guard_update(SAGE, 1)]
+        );
+        assert!(matches!(events.front(), Some(BattleEvent::Effect { .. })));
+    }
+
+    #[test]
+    fn guard_expires_silently_at_end_of_turn() {
+        for seed in 0..20 {
+            let effects = effects(&resolve_guard_turn(seed));
+
+            // 倒れていなければ、クリンナップで外れる
+            for member in [HERO, SAGE] {
+                let expired = effects.contains(&guard_update(member, 0));
+                let defeated = effects.contains(&MessageEffect::Defeat {
+                    unit: member.into(),
+                });
+                assert!(expired || defeated);
+            }
         }
     }
 }

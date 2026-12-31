@@ -3,7 +3,7 @@ use crate::app::timer::BlinkTimer;
 use crate::app::{BattlePhase, DisplayBattleMessage};
 use crate::game::battle::{GameAction, Selection, resolve_turn};
 use crate::game::party::PartyMemberId;
-use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
+use crate::game::skill::{GUARD_SKILL_ID, NORMAL_ATTACK_SKILL_ID, SkillId};
 use crate::game::world::World;
 use rand::rngs::StdRng;
 
@@ -102,7 +102,7 @@ impl MemberCommandInput {
         // 一番上の画面を値として取り出す。self の借用と切り離して、各処理で self を書き換えられるようにする
         match self.current_phase().clone() {
             CommandSelect::Command { cursor_position } => {
-                self.handle_command_select(world, cursor_position, input)
+                self.handle_command_select(world, rng, cursor_position, input)
             }
             CommandSelect::PartyMember {
                 cursor_position,
@@ -123,6 +123,7 @@ impl MemberCommandInput {
     fn handle_command_select(
         &mut self,
         world: &World,
+        rng: &mut StdRng,
         cursor_position: usize,
         input: GameInput,
     ) -> Option<BattlePhase> {
@@ -142,7 +143,10 @@ impl MemberCommandInput {
                             spell_list: world.learned_spell_ids(self.current_input_member(world)),
                         });
                     }
-                    MemberCommand::Guard | MemberCommand::Item => {}
+                    MemberCommand::Guard => {
+                        return self.confirm_action(world, rng, GUARD_SKILL_ID, Selection::MySelf);
+                    }
+                    MemberCommand::Item => {}
                 }
             }
             MenuEvent::Cancel => {
@@ -161,6 +165,7 @@ impl MemberCommandInput {
     /// 入力中のメンバーの行動を確定して、次のメンバーの入力に進む
     ///
     /// 全員の入力が終わったら、ターンを解決して戦闘メッセージの表示を返す
+    #[must_use]
     pub(super) fn confirm_action(
         &mut self,
         world: &World,

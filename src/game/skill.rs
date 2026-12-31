@@ -1,18 +1,23 @@
-use crate::game::condition::{BLESSED_ARMOR_CONDITION_ID, ConditionId, HOLY_WEAPON_CONDITION_ID};
+use crate::game::condition::{
+    BLESSED_ARMOR_CONDITION_ID, ConditionId, GUARD_CONDITION_ID, HOLY_WEAPON_CONDITION_ID,
+};
 use crate::game::dice::{D6, Dice};
 
 /// 通常攻撃のスキル ID
 pub(crate) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
+/// 防御のスキル ID
+pub(crate) const GUARD_SKILL_ID: SkillId = SkillId(2);
+
 /// ファイアボルトのスキル ID
-pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
+pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(3);
 /// サンダーウェイブのスキル ID
-pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(3);
+pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(4);
 /// キュアウーンズのスキル ID
-pub(super) const CURE_WOUNDS_SKILL_ID: SkillId = SkillId(4);
+pub(super) const CURE_WOUNDS_SKILL_ID: SkillId = SkillId(5);
 /// ホーリーウエポンのスキル ID
-pub(super) const HOLY_WEAPON_SKILL_ID: SkillId = SkillId(5);
+pub(super) const HOLY_WEAPON_SKILL_ID: SkillId = SkillId(6);
 /// ブレスドアーマーのスキル ID
-pub(super) const BLESSED_ARMOR_SKILL_ID: SkillId = SkillId(6);
+pub(super) const BLESSED_ARMOR_SKILL_ID: SkillId = SkillId(7);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_SKILL_NAME: &str = "{skill_name}";
@@ -27,6 +32,21 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             target: TargetScope::SingleOpponent,
             effect: Effect::AttackMethod,
             message_format: format!("{FORMAT_ACTOR_NAME}のこうげき！"),
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
+        },
+        Skill {
+            id: GUARD_SKILL_ID,
+            name: "ぼうぎょ".to_string(),
+            description: "みをまもって\nダメージを\nけいげんする".to_string(),
+            cost: None,
+            target: TargetScope::Myself,
+            effect: Effect::Condition {
+                condition_id: GUARD_CONDITION_ID,
+            },
+            message_format: format!("{FORMAT_ACTOR_NAME}はみをまもっている！"),
+            effect_timing: EffectTiming::Setup,
+            message_timing: MessageTiming::Main,
         },
         Skill {
             id: FIRE_BOLT_SKILL_ID,
@@ -44,6 +64,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 element: DamageKind::Fire,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
         },
         Skill {
             id: THUNDER_WAVE_SKILL_ID,
@@ -61,6 +83,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 element: DamageKind::Lightning,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
         },
         Skill {
             id: CURE_WOUNDS_SKILL_ID,
@@ -76,6 +100,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 },
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
         },
         Skill {
             id: BLESSED_ARMOR_SKILL_ID,
@@ -87,6 +113,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 condition_id: BLESSED_ARMOR_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
         },
         Skill {
             id: HOLY_WEAPON_SKILL_ID,
@@ -98,6 +126,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 condition_id: HOLY_WEAPON_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
         },
     ]
 }
@@ -196,6 +226,22 @@ pub(super) enum DamageKind {
     Lightning,
 }
 
+/// エフェクトを表示するタイミング
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum EffectTiming {
+    Setup,
+    Main,
+    Cleanup,
+}
+
+/// メッセージを表示するタイミング
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum MessageTiming {
+    Setup,
+    Main,
+    Cleanup,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Skill {
     pub(crate) id: SkillId,
@@ -205,6 +251,8 @@ pub(crate) struct Skill {
     pub(crate) target: TargetScope,
     pub(super) effect: Effect,
     pub(super) message_format: String,
+    pub(super) effect_timing: EffectTiming,
+    pub(super) message_timing: MessageTiming,
 }
 
 impl Skill {
@@ -229,6 +277,8 @@ mod tests {
             target: TargetScope::SingleOpponent,
             effect: Effect::AttackMethod,
             message_format,
+            effect_timing: EffectTiming::Main,
+            message_timing: MessageTiming::Main,
         }
     }
 

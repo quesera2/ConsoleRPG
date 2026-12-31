@@ -3,7 +3,9 @@ use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_resul
 use crate::game::condition::{ActiveCondition, ConditionId};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
-use crate::game::skill::{Check, Cost, Effect, Power, SkillId, TargetScope};
+use crate::game::skill::{
+    Check, Cost, Effect, EffectTiming, MessageTiming, Power, SkillId, TargetScope,
+};
 use crate::game::status::Status;
 use crate::game::world::{GameUnit, MessageEffect, Side, World};
 use rand::rngs::StdRng;
@@ -18,6 +20,35 @@ pub(super) struct TurnResolver<'a> {
     rng: &'a mut StdRng,
 }
 
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum PhaseTiming {
+    Setup,
+    Main,
+    Cleanup,
+}
+
+impl PartialEq<MessageTiming> for PhaseTiming {
+    fn eq(&self, other: &MessageTiming) -> bool {
+        matches!(
+            (self, other),
+            (PhaseTiming::Setup, MessageTiming::Setup)
+                | (PhaseTiming::Main, MessageTiming::Main)
+                | (PhaseTiming::Cleanup, MessageTiming::Cleanup)
+        )
+    }
+}
+
+impl PartialEq<EffectTiming> for PhaseTiming {
+    fn eq(&self, other: &EffectTiming) -> bool {
+        matches!(
+            (self, other),
+            (PhaseTiming::Setup, EffectTiming::Setup)
+                | (PhaseTiming::Main, EffectTiming::Main)
+                | (PhaseTiming::Cleanup, EffectTiming::Cleanup)
+        )
+    }
+}
+
 impl<'a> TurnResolver<'a> {
     pub(super) fn new(world: World, rng: &'a mut StdRng) -> Self {
         Self {
@@ -27,37 +58,15 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
-    pub(super) fn has_events(&self) -> bool {
-        !self.battle_event_queue.is_empty()
-    }
-
-    fn push_message_event(&mut self, message: String, effect: Option<MessageEffect>) {
-        if let Some(effect) = effect {
-            self.world.state.apply(effect);
+    /// セットアッププロセス
+    pub(super) fn setup_process(&mut self, player_game_actions: &[GameAction]) {
+        for action in player_game_actions {
+            self.resolve_action(*action, PhaseTiming::Setup);
         }
-        self.battle_event_queue
-            .push_back(BattleEvent::message(message, effect));
     }
 
-    fn push_effect_event(&mut self, effect: MessageEffect) {
-        self.world.state.apply(effect);
-        self.battle_event_queue
-            .push_back(BattleEvent::effect(effect));
-    }
-
-    pub(super) fn push_clear_details_event(&mut self) {
-        self.battle_event_queue.push_back(BattleEvent::ClearDetails);
-    }
-
-    pub(super) fn push_clear_all_event(&mut self) {
-        self.battle_event_queue.push_back(BattleEvent::ClearAll);
-    }
-
-    pub(super) fn is_battle_finished(&self) -> bool {
-        check_battle_result(&self.world).is_some()
-    }
-
-    pub(super) fn order_by_initiative(&mut self, game_actions: Vec<GameAction>) -> Vec<GameAction> {
+    /// イニシアチブプロセス
+    pub(super) fn initiative_process(&mut self, game_actions: Vec<GameAction>) -> Vec<GameAction> {
         let status_with_actions: Vec<(Status, Side, GameAction)> = game_actions
             .into_iter()
             .map(|a| (self.world.state.status(a.actor), a.actor.side(), a))
@@ -66,15 +75,117 @@ impl<'a> TurnResolver<'a> {
         initiative(status_with_actions, self.rng)
     }
 
-    pub(super) fn resolve_action(&mut self, action: GameAction) {
+    /// メインプロセス
+    pub(super) fn main_process(&mut self, game_actions: &[GameAction]) {
+        for action in game_actions {
+            if self.world.state.is_dead(action.actor) {
+                continue;
+            }
+
+            if self.has_events() {
+                self.push_clear_all_event();
+            }
+
+            self.resolve_action(*action, PhaseTiming::Main);
+
+            if self.is_battle_finished() {
+                break;
+            }
+        }
+    }
+
+    /// クリンナッププロセス
+    pub(super) fn cleanup_process(&mut self) {
+        if self.is_battle_finished() {
+            return;
+        }
+
+        let targets: Vec<(GameUnit, ActiveCondition)> = self
+            .world
+            .state
+            .living_units()
+            .flat_map(|u| self.world.state.conditions(u).iter().map(move |c| (u, *c)))
+            .collect();
+
+        for (unit, condition) in targets {
+            self.push_condition_decrement_event(
+                unit,
+                condition.id,
+                condition.remaining_turns.saturating_sub(1),
+            );
+        }
+    }
+
+    fn has_events(&self) -> bool {
+        !self.battle_event_queue.is_empty()
+    }
+
+    fn push_message_event(
+        &mut self,
+        message: String,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+    ) {
+        if current_timing == message_timing {
+            self.battle_event_queue
+                .push_back(BattleEvent::message(message));
+        }
+    }
+
+    fn push_effect_event(
+        &mut self,
+        effect: MessageEffect,
+        current_timing: PhaseTiming,
+        effect_timing: EffectTiming,
+    ) {
+        if current_timing == effect_timing {
+            self.world.state.apply(effect);
+            self.battle_event_queue
+                .push_back(BattleEvent::effect(effect));
+        }
+    }
+
+    fn push_message_and_effect_event(
+        &mut self,
+        message: String,
+        effect: MessageEffect,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
+    ) {
+        self.push_message_event(message, current_timing, message_timing);
+        self.push_effect_event(effect, current_timing, effect_timing);
+    }
+
+    fn push_clear_details_event(&mut self) {
+        self.battle_event_queue.push_back(BattleEvent::ClearDetails);
+    }
+
+    fn push_clear_all_event(&mut self) {
+        self.battle_event_queue.push_back(BattleEvent::ClearAll);
+    }
+
+    fn is_battle_finished(&self) -> bool {
+        check_battle_result(&self.world).is_some()
+    }
+
+    fn resolve_action(&mut self, action: GameAction, timing: PhaseTiming) {
         let skill = self.world.master.skill(action.skill_id);
         let effect = skill.effect;
         let scope = skill.target;
+        let effect_timing = skill.effect_timing;
+        let message_timing = skill.message_timing;
 
         // ターゲットを決める
         let target_units = self.find_targets(action);
 
-        if !self.push_action_message(action.skill_id, action.actor) {
+        if !self.push_action_message(
+            action.skill_id,
+            action.actor,
+            timing,
+            effect_timing,
+            message_timing,
+        ) {
             return;
         }
 
@@ -92,15 +203,30 @@ impl<'a> TurnResolver<'a> {
                         target_unit,
                         attack_method.check,
                         attack_method.power,
+                        timing,
+                        message_timing,
+                        effect_timing,
                     );
                 }
-                Effect::Damage { check, power, .. } => {
-                    self.resolve_damage(action.actor, target_unit, check, power)
+                Effect::Damage { check, power, .. } => self.resolve_damage(
+                    action.actor,
+                    target_unit,
+                    check,
+                    power,
+                    timing,
+                    message_timing,
+                    effect_timing,
+                ),
+                Effect::Heal { power } => {
+                    self.resolve_heal(target_unit, power, timing, message_timing, effect_timing)
                 }
-                Effect::Heal { power } => self.resolve_heal(target_unit, power),
-                Effect::Condition { condition_id } => {
-                    self.resolve_condition(target_unit, condition_id)
-                }
+                Effect::Condition { condition_id } => self.resolve_condition(
+                    target_unit,
+                    condition_id,
+                    timing,
+                    message_timing,
+                    effect_timing,
+                ),
             }
         }
     }
@@ -108,27 +234,41 @@ impl<'a> TurnResolver<'a> {
     /// スキル実行時のメッセージを組み立てる
     /// スキル実行が不可能な場合は false を返却する
     #[must_use]
-    fn push_action_message(&mut self, skill_id: SkillId, actor: GameUnit) -> bool {
+    fn push_action_message(
+        &mut self,
+        skill_id: SkillId,
+        actor: GameUnit,
+        current_timing: PhaseTiming,
+        effect_timing: EffectTiming,
+        message_timing: MessageTiming,
+    ) -> bool {
         let skill = self.world.master.skill(skill_id);
         let message = skill.format_skill_message(&self.world.name(actor));
         if let Some(cost) = skill.cost {
             if self.world.can_use_skill(actor, skill_id) {
-                self.push_message_event(
+                self.push_message_and_effect_event(
                     message,
-                    Some(MessageEffect::PayCost { unit: actor, cost }),
+                    MessageEffect::PayCost { unit: actor, cost },
+                    current_timing,
+                    message_timing,
+                    effect_timing,
                 );
                 true
             } else {
-                self.push_message_event(message, None);
+                self.push_message_event(message, current_timing, message_timing);
                 let cost_string = match cost {
                     Cost::Mp(_) => "ＭＰ",
                     Cost::Hp(_) => "ＨＰ",
                 };
-                self.push_message_event(format!("しかし{cost_string}がたりない。"), None);
+                self.push_message_event(
+                    format!("しかし{cost_string}がたりない。"),
+                    current_timing,
+                    message_timing,
+                );
                 false
             }
         } else {
-            self.push_message_event(message, None);
+            self.push_message_event(message, current_timing, message_timing);
             true
         }
     }
@@ -139,6 +279,9 @@ impl<'a> TurnResolver<'a> {
         target_unit: GameUnit,
         check: Check,
         power: Power,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
     ) {
         let target_name = self.world.name(target_unit);
 
@@ -152,15 +295,45 @@ impl<'a> TurnResolver<'a> {
             self.rng,
         );
         match attack_result {
-            AttackResult::Miss => self.push_miss_message(target_unit),
-            AttackResult::Hit { damage } => self.push_damage_message(target_unit, damage),
+            AttackResult::Miss => {
+                self.push_miss_message(target_unit, current_timing, message_timing);
+            }
+            AttackResult::Hit { damage } => {
+                self.push_damage_message(
+                    target_unit,
+                    damage,
+                    current_timing,
+                    message_timing,
+                    effect_timing,
+                );
+            }
             AttackResult::CriticalHit { damage } => {
-                self.push_message_event("クリティカルヒット！".to_string(), None);
-                self.push_damage_message(target_unit, damage);
+                self.push_message_event(
+                    "クリティカルヒット！".to_string(),
+                    current_timing,
+                    message_timing,
+                );
+                self.push_damage_message(
+                    target_unit,
+                    damage,
+                    current_timing,
+                    message_timing,
+                    effect_timing,
+                );
             }
             AttackResult::Resist { damage } => {
-                self.push_message_event(format!("{target_name}はていこうした！"), None);
-                self.push_damage_message(target_unit, damage);
+                self.push_message_event(
+                    format!("{target_name}はていこうした！"),
+                    current_timing,
+                    message_timing,
+                );
+                self.push_damage_message(
+                    target_unit,
+                    damage,
+                    current_timing,
+                    message_timing,
+                    effect_timing,
+                );
             }
         }
 
@@ -171,32 +344,80 @@ impl<'a> TurnResolver<'a> {
                 GameUnit::Party { .. } => format!("{target_name}はたおれた。"),
                 GameUnit::Enemy { .. } => format!("{target_name}をやっつけた。"),
             };
-            self.push_message_event(message, Some(defeat_effect));
+            self.push_message_and_effect_event(
+                message,
+                defeat_effect,
+                current_timing,
+                message_timing,
+                effect_timing,
+            );
         }
     }
 
-    fn resolve_heal(&mut self, target_unit: GameUnit, power: Power) {
+    fn resolve_heal(
+        &mut self,
+        target_unit: GameUnit,
+        power: Power,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
+    ) {
         let heal_result = heal(power, self.rng);
-        self.push_heal_message(target_unit, heal_result.amount);
+        self.push_heal_message(
+            target_unit,
+            heal_result.amount,
+            current_timing,
+            message_timing,
+            effect_timing,
+        );
     }
 
-    fn resolve_condition(&mut self, target_unit: GameUnit, condition_id: ConditionId) {
-        self.push_condition_added_message(target_unit, condition_id);
+    fn resolve_condition(
+        &mut self,
+        target_unit: GameUnit,
+        condition_id: ConditionId,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
+    ) {
+        self.push_condition_added_message(
+            target_unit,
+            condition_id,
+            current_timing,
+            message_timing,
+            effect_timing,
+        );
     }
 
-    fn push_miss_message(&mut self, defender_unit: GameUnit) {
+    fn push_miss_message(
+        &mut self,
+        defender_unit: GameUnit,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+    ) {
         let name = self.world.name(defender_unit);
         let message = match defender_unit {
             GameUnit::Party { .. } => format!("{name}はすばやくみをかわした！"),
             GameUnit::Enemy { .. } => format!("ミス！　{name}はダメージをうけない！"),
         };
-        self.push_message_event(message, None);
+        self.push_message_event(message, current_timing, message_timing);
     }
 
-    fn push_damage_message(&mut self, defender_unit: GameUnit, damage: u32) {
+    fn push_damage_message(
+        &mut self,
+        defender_unit: GameUnit,
+        damage: u32,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
+    ) {
         let name = self.world.name(defender_unit);
         if damage == 0 {
-            self.push_message_event(format!("{name}はダメージをうけなかった！"), None);
+            self.push_message_event(
+                format!("{name}はダメージをうけなかった！"),
+                current_timing,
+                message_timing,
+            );
         } else {
             let damage_effect = MessageEffect::Damage {
                 unit: defender_unit,
@@ -206,33 +427,64 @@ impl<'a> TurnResolver<'a> {
                 GameUnit::Party { .. } => format!("{name}は{damage}ポイントのダメージをうけた！"),
                 GameUnit::Enemy { .. } => format!("{name}に{damage}ポイントのダメージをあたえた！"),
             };
-            self.push_message_event(message, Some(damage_effect));
+            self.push_message_and_effect_event(
+                message,
+                damage_effect,
+                current_timing,
+                message_timing,
+                effect_timing,
+            );
         }
     }
 
-    fn push_heal_message(&mut self, target_unit: GameUnit, amount: u32) {
+    fn push_heal_message(
+        &mut self,
+        target_unit: GameUnit,
+        amount: u32,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
+    ) {
         let name = self.world.name(target_unit);
         let heal_effect = MessageEffect::Heal {
             unit: target_unit,
             amount,
         };
-        self.push_message_event(
+        self.push_message_and_effect_event(
             format!("{name}は{amount}ポイントかいふくした！"),
-            Some(heal_effect),
+            heal_effect,
+            current_timing,
+            message_timing,
+            effect_timing,
         );
     }
 
     /// 状態異常の開始イベントを積む
-    fn push_condition_added_message(&mut self, unit: GameUnit, condition_id: ConditionId) {
+    fn push_condition_added_message(
+        &mut self,
+        unit: GameUnit,
+        condition_id: ConditionId,
+        current_timing: PhaseTiming,
+        message_timing: MessageTiming,
+        effect_timing: EffectTiming,
+    ) {
         let condition = self.world.master.condition(condition_id);
         let effect = MessageEffect::UpdateCondition {
             unit,
             id: condition_id,
             remaining_turns: condition.duration,
         };
-        let message = condition.format_added_message(&self.world.name(unit));
-
-        self.push_message_event(message, Some(effect));
+        if let Some(message) = condition.format_added_message(&self.world.name(unit)) {
+            self.push_message_and_effect_event(
+                message,
+                effect,
+                current_timing,
+                message_timing,
+                effect_timing,
+            );
+        } else {
+            self.push_effect_event(effect, current_timing, effect_timing);
+        }
     }
 
     /// 状態異常のターン数減少イベントを積む
@@ -249,17 +501,23 @@ impl<'a> TurnResolver<'a> {
         };
 
         // 効果が切れたときはメッセージ表示
-        if remaining_turns == 0 {
-            let message = self
+        if remaining_turns == 0
+            && let Some(message) = self
                 .world
                 .master
                 .condition(condition_id)
-                .format_expired_message(&self.world.name(unit));
-
+                .format_expired_message(&self.world.name(unit))
+        {
             self.push_clear_all_event();
-            self.push_message_event(message, Some(effect));
+            self.push_message_and_effect_event(
+                message,
+                effect,
+                PhaseTiming::Cleanup,
+                MessageTiming::Cleanup,
+                EffectTiming::Cleanup,
+            );
         } else {
-            self.push_effect_event(effect);
+            self.push_effect_event(effect, PhaseTiming::Cleanup, EffectTiming::Cleanup);
         }
     }
 
@@ -361,24 +619,6 @@ impl<'a> TurnResolver<'a> {
             .expect("有効なグループには、必ず生きている敵がいる")
             .id
     }
-
-    /// クリンナッププロセス
-    pub(super) fn cleanup(&mut self) {
-        let targets: Vec<(GameUnit, ActiveCondition)> = self
-            .world
-            .state
-            .living_units()
-            .flat_map(|u| self.world.state.conditions(u).iter().map(move |c| (u, *c)))
-            .collect();
-
-        for (unit, condition) in targets {
-            self.push_condition_decrement_event(
-                unit,
-                condition.id,
-                condition.remaining_turns.saturating_sub(1),
-            );
-        }
-    }
 }
 
 #[cfg(test)]
@@ -386,7 +626,8 @@ mod tests {
     use super::*;
     use crate::game::battle::Selection;
     use crate::game::condition::{
-        ActiveCondition, BLESSED_ARMOR_CONDITION_ID, HOLY_WEAPON_CONDITION_ID, create_conditions,
+        ActiveCondition, BLESSED_ARMOR_CONDITION_ID, GUARD_CONDITION_ID, HOLY_WEAPON_CONDITION_ID,
+        create_conditions,
     };
     use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::create_party_data;
@@ -449,7 +690,7 @@ mod tests {
     fn resolve_in(world: World, action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut resolver = TurnResolver::new(world, &mut rng);
-        resolver.resolve_action(action);
+        resolver.resolve_action(action, PhaseTiming::Main);
         resolver.battle_event_queue
     }
 
@@ -458,9 +699,8 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                BattleEvent::Message {
-                    effect: Some(MessageEffect::Damage { unit, .. }),
-                    ..
+                BattleEvent::Effect {
+                    effect: MessageEffect::Damage { unit, .. },
                 } => Some(*unit),
                 _ => None,
             })
@@ -473,6 +713,14 @@ mod tests {
             .iter()
             .filter(|e| matches!(e, BattleEvent::ClearDetails))
             .count()
+    }
+
+    /// 効果だけのイベントを除いた、表示まわりのイベントの並び
+    fn without_effects(events: &VecDeque<BattleEvent>) -> Vec<&BattleEvent> {
+        events
+            .iter()
+            .filter(|e| !matches!(e, BattleEvent::Effect { .. }))
+            .collect()
     }
 
     fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
@@ -508,9 +756,8 @@ mod tests {
             let damages: Vec<u32> = events
                 .iter()
                 .filter_map(|e| match e {
-                    BattleEvent::Message {
-                        effect: Some(MessageEffect::Damage { amount, .. }),
-                        ..
+                    BattleEvent::Effect {
+                        effect: MessageEffect::Damage { amount, .. },
                     } => Some(*amount),
                     _ => None,
                 })
@@ -539,12 +786,13 @@ mod tests {
     #[test]
     fn group_spell_puts_page_break_before_each_target() {
         let events = resolve_one(action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        let shown = without_effects(&events);
 
         // 「となえた！」の直後に詳細削除、対象3体の前に1回ずつ、最後には付かない
-        assert!(matches!(events[0], BattleEvent::Message { .. }));
-        assert!(matches!(events[1], BattleEvent::ClearDetails));
+        assert!(matches!(shown[0], BattleEvent::Message { .. }));
+        assert!(matches!(shown[1], BattleEvent::ClearDetails));
         assert_eq!(clear_details_count(&events), 3);
-        assert!(matches!(events.back(), Some(BattleEvent::Message { .. })));
+        assert!(matches!(shown.last(), Some(BattleEvent::Message { .. })));
     }
 
     #[test]
@@ -648,9 +896,8 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                BattleEvent::Message {
-                    effect: Some(MessageEffect::Heal { unit, amount }),
-                    ..
+                BattleEvent::Effect {
+                    effect: MessageEffect::Heal { unit, amount },
                 } => Some((*unit, *amount)),
                 _ => None,
             })
@@ -713,9 +960,8 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                BattleEvent::Message {
-                    effect: Some(MessageEffect::Damage { amount, .. }),
-                    ..
+                BattleEvent::Effect {
+                    effect: MessageEffect::Damage { amount, .. },
                 } => Some(*amount),
                 _ => None,
             })
@@ -752,7 +998,7 @@ mod tests {
     fn cleanup_in(world: World) -> VecDeque<BattleEvent> {
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(world, &mut rng);
-        resolver.cleanup();
+        resolver.cleanup_process();
         resolver.battle_event_queue
     }
 
@@ -761,7 +1007,7 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                BattleEvent::Message { effect, .. } => *effect,
+                BattleEvent::Message { .. } => None,
                 BattleEvent::Effect { effect } => Some(*effect),
                 BattleEvent::ClearAll | BattleEvent::ClearDetails => None,
             })
@@ -846,12 +1092,37 @@ mod tests {
             });
 
         let events = cleanup_in(world);
+        let shown = without_effects(&events);
 
-        assert_eq!(events.len(), 4);
-        assert!(matches!(events[0], BattleEvent::ClearAll));
-        assert!(matches!(events[1], BattleEvent::Message { .. }));
-        assert!(matches!(events[2], BattleEvent::ClearAll));
-        assert!(matches!(events[3], BattleEvent::Message { .. }));
+        assert_eq!(shown.len(), 4);
+        assert!(matches!(shown[0], BattleEvent::ClearAll));
+        assert!(matches!(shown[1], BattleEvent::Message { .. }));
+        assert!(matches!(shown[2], BattleEvent::ClearAll));
+        assert!(matches!(shown[3], BattleEvent::Message { .. }));
+    }
+
+    #[test]
+    fn cleanup_expires_condition_without_message_silently() {
+        // ぼうぎょは切れたときのメッセージがないので、改ページもせずに効果だけを積む
+        let mut world = world();
+        world
+            .state
+            .conditions_mut(HERO.into())
+            .expect("存在するユニットを指定している")
+            .push(ActiveCondition::new(GUARD_CONDITION_ID, 1));
+
+        let events = cleanup_in(world);
+
+        assert_eq!(texts(&events), Vec::<&str>::new());
+        assert!(!events.iter().any(|e| matches!(e, BattleEvent::ClearAll)));
+        assert_eq!(
+            effects(&events),
+            vec![MessageEffect::UpdateCondition {
+                unit: HERO.into(),
+                id: GUARD_CONDITION_ID,
+                remaining_turns: 0,
+            }]
+        );
     }
 
     #[test]
@@ -867,7 +1138,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(world_with_blessed_armor(HERO.into(), 3), &mut rng);
 
-        resolver.cleanup();
+        resolver.cleanup_process();
 
         let conditions = resolver.world.state.conditions(HERO.into());
         assert_eq!(conditions.len(), 1);
@@ -899,7 +1170,10 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(world(), &mut rng);
 
-        resolver.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+        resolver.resolve_action(
+            action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO),
+            PhaseTiming::Main,
+        );
 
         assert_eq!(
             resolver.world.state.conditions(HERO.into()),
@@ -914,7 +1188,10 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(world, &mut rng);
 
-        resolver.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+        resolver.resolve_action(
+            action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO),
+            PhaseTiming::Main,
+        );
 
         assert_eq!(
             resolver.world.state.conditions(HERO.into()),
@@ -932,7 +1209,10 @@ mod tests {
         };
         let mut cast_rng = StdRng::seed_from_u64(0);
         let mut caster = TurnResolver::new(world(), &mut cast_rng);
-        caster.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+        caster.resolve_action(
+            action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO),
+            PhaseTiming::Main,
+        );
         let blessed_world = caster.world.clone();
 
         for seed in 0..100 {
@@ -941,9 +1221,8 @@ mod tests {
             // 狙われる相手も同じシードなら同じ。ゆうしゃが狙われたときだけ比べる
             let hero_damage = |events: &VecDeque<BattleEvent>| {
                 events.iter().find_map(|e| match e {
-                    BattleEvent::Message {
-                        effect: Some(MessageEffect::Damage { unit, amount }),
-                        ..
+                    BattleEvent::Effect {
+                        effect: MessageEffect::Damage { unit, amount },
                     } if *unit == GameUnit::from(HERO) => Some(*amount),
                     _ => None,
                 })
