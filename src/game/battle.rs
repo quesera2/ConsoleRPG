@@ -343,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn guard_message_appears_once_in_action_order() {
+    fn guard_message_appears_once() {
         for seed in 0..20 {
             let events = resolve_guard_turn(seed);
             let texts = texts(&events);
@@ -360,15 +360,21 @@ mod tests {
     }
 
     #[test]
-    fn guard_is_applied_in_setup_before_any_action() {
-        // 最初の2つの効果は、セットアップでかかるぼうぎょ
+    fn guard_is_resolved_in_setup_before_any_action() {
+        // ぼうぎょは、メッセージも効果もターンの最初に出る
         let events = resolve_guard_turn(0);
 
+        assert_eq!(
+            texts(&events)[..2],
+            [
+                "ゆうしゃはみをまもっている！",
+                "けんじゃはみをまもっている！"
+            ]
+        );
         assert_eq!(
             effects(&events)[..2],
             [guard_update(HERO, 1), guard_update(SAGE, 1)]
         );
-        assert!(matches!(events.front(), Some(BattleEvent::Effect { .. })));
     }
 
     #[test]

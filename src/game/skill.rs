@@ -32,8 +32,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             target: TargetScope::SingleOpponent,
             effect: Effect::AttackMethod,
             message_format: format!("{FORMAT_ACTOR_NAME}のこうげき！"),
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         },
         Skill {
             id: GUARD_SKILL_ID,
@@ -45,8 +44,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 condition_id: GUARD_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}はみをまもっている！"),
-            effect_timing: EffectTiming::Setup,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Setup,
         },
         Skill {
             id: FIRE_BOLT_SKILL_ID,
@@ -64,8 +62,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 element: DamageKind::Fire,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         },
         Skill {
             id: THUNDER_WAVE_SKILL_ID,
@@ -83,8 +80,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 element: DamageKind::Lightning,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         },
         Skill {
             id: CURE_WOUNDS_SKILL_ID,
@@ -100,8 +96,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 },
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         },
         Skill {
             id: BLESSED_ARMOR_SKILL_ID,
@@ -113,8 +108,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 condition_id: BLESSED_ARMOR_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         },
         Skill {
             id: HOLY_WEAPON_SKILL_ID,
@@ -126,8 +120,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 condition_id: HOLY_WEAPON_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         },
     ]
 }
@@ -226,19 +219,14 @@ pub(super) enum DamageKind {
     Lightning,
 }
 
-/// エフェクトを表示するタイミング
+/// スキル実行タイミング
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub(super) enum EffectTiming {
+pub(super) enum ActionTiming {
+    /// セットアッププロセス
     Setup,
+    /// メインプロセス
     Main,
-    Cleanup,
-}
-
-/// メッセージを表示するタイミング
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub(super) enum MessageTiming {
-    Setup,
-    Main,
+    /// クリンナッププロセス
     Cleanup,
 }
 
@@ -251,8 +239,7 @@ pub(crate) struct Skill {
     pub(crate) target: TargetScope,
     pub(super) effect: Effect,
     pub(super) message_format: String,
-    pub(super) effect_timing: EffectTiming,
-    pub(super) message_timing: MessageTiming,
+    pub(super) action_timing: ActionTiming,
 }
 
 impl Skill {
@@ -277,8 +264,7 @@ mod tests {
             target: TargetScope::SingleOpponent,
             effect: Effect::AttackMethod,
             message_format,
-            effect_timing: EffectTiming::Main,
-            message_timing: MessageTiming::Main,
+            action_timing: ActionTiming::Main,
         }
     }
 
