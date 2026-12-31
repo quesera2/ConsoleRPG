@@ -268,7 +268,7 @@ impl<'a> TurnResolver<'a> {
     fn find_targets(&mut self, action: GameAction) -> Vec<GameUnit> {
         let skill = self.world.master.skill(action.skill_id);
         match (skill.target, action.selection) {
-            (TargetScope::Myself, _) => vec![action.actor],
+            (TargetScope::Myself, Selection::MySelf) => vec![action.actor],
             (TargetScope::SingleAlly, Selection::PartyMember(member_id)) => {
                 vec![self.choose_member_or_retarget(member_id).into()]
             }
@@ -385,12 +385,14 @@ impl<'a> TurnResolver<'a> {
 mod tests {
     use super::*;
     use crate::game::battle::Selection;
-    use crate::game::condition::{ActiveCondition, BLESSED_ARMOR_CONDITION_ID, create_conditions};
+    use crate::game::condition::{
+        ActiveCondition, BLESSED_ARMOR_CONDITION_ID, HOLY_WEAPON_CONDITION_ID, create_conditions,
+    };
     use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::create_party_data;
     use crate::game::skill::{
-        BLESSED_ARMOR_SKILL_ID, CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID,
-        THUNDER_WAVE_SKILL_ID, create_skills,
+        BLESSED_ARMOR_SKILL_ID, CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, HOLY_WEAPON_SKILL_ID,
+        NORMAL_ATTACK_SKILL_ID, THUNDER_WAVE_SKILL_ID, create_skills,
     };
     use rand::SeedableRng;
 
@@ -949,6 +951,92 @@ mod tests {
             if let (Some(base), Some(reduced)) = (hero_damage(&base), hero_damage(&reduced)) {
                 assert_eq!(reduced, base.saturating_sub(2).max(1));
             }
+        }
+    }
+    // --- 味方全体にかける ---
+
+    /// けんじゃがホーリーウエポンを味方全体に唱える行動
+    fn holy_weapon_action() -> GameAction {
+        GameAction {
+            actor: SAGE.into(),
+            skill_id: HOLY_WEAPON_SKILL_ID,
+            selection: Selection::PartyAll,
+        }
+    }
+
+    #[test]
+    fn holy_weapon_adds_condition_to_all_living_members() {
+        let events = resolve_one(holy_weapon_action(), 0);
+
+        assert_eq!(
+            texts(&events),
+            vec![
+                "けんじゃはホーリーウエポンをとなえた！",
+                "ゆうしゃのぶきがせいなるひかりをおびた！",
+                "けんじゃのぶきがせいなるひかりをおびた！",
+            ]
+        );
+        // 複数の対象なので、対象ごとに2行目以降を入れ替える
+        assert_eq!(clear_details_count(&events), 2);
+    }
+
+    #[test]
+    fn holy_weapon_skips_dead_member() {
+        let mut world = world();
+        world
+            .state
+            .apply(MessageEffect::Defeat { unit: HERO.into() });
+
+        let events = resolve_in(world, holy_weapon_action(), 0);
+
+        assert_eq!(
+            texts(&events),
+            vec![
+                "けんじゃはホーリーウエポンをとなえた！",
+                "けんじゃのぶきがせいなるひかりをおびた！",
+            ]
+        );
+    }
+
+    #[test]
+    fn holy_weapon_multiplies_weapon_damage() {
+        // ホーリーウエポン（武器で与えるダメージ ×1.5、四捨五入）がかかったゆうしゃの通常攻撃
+        let mut world_with_holy_weapon = world();
+        world_with_holy_weapon
+            .state
+            .conditions_mut(HERO.into())
+            .expect("存在するユニットを指定している")
+            .push(ActiveCondition::new(HOLY_WEAPON_CONDITION_ID, 3));
+
+        for seed in 0..100 {
+            let attack = action(HERO, NORMAL_ATTACK_SKILL_ID);
+            let base = total_damage(&resolve_one(attack, seed));
+            let boosted = total_damage(&resolve_in(world_with_holy_weapon.clone(), attack, seed));
+            if base >= 2 {
+                assert_eq!(boosted, (f64::from(base) * 1.5).round() as u32);
+            } else {
+                // 最低保証の 1 は、元の値が 1 なのか 0 以下なのか区別できない
+                assert!(boosted == base || boosted == 2);
+            }
+        }
+    }
+
+    #[test]
+    fn holy_weapon_does_not_change_spell_damage() {
+        // 武器のダメージだけが対象で、じゅもんのダメージは変わらない
+        let mut world_with_holy_weapon = world();
+        world_with_holy_weapon
+            .state
+            .conditions_mut(SAGE.into())
+            .expect("存在するユニットを指定している")
+            .push(ActiveCondition::new(HOLY_WEAPON_CONDITION_ID, 3));
+
+        for seed in 0..100 {
+            let fire_bolt = action(SAGE, FIRE_BOLT_SKILL_ID);
+            let base = total_damage(&resolve_one(fire_bolt, seed));
+            let with_condition =
+                total_damage(&resolve_in(world_with_holy_weapon.clone(), fire_bolt, seed));
+            assert_eq!(with_condition, base);
         }
     }
 }

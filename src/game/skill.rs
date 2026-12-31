@@ -1,4 +1,4 @@
-use crate::game::condition::{BLESSED_ARMOR_CONDITION_ID, ConditionId};
+use crate::game::condition::{BLESSED_ARMOR_CONDITION_ID, ConditionId, HOLY_WEAPON_CONDITION_ID};
 use crate::game::dice::{D6, Dice};
 
 /// 通常攻撃のスキル ID
@@ -9,8 +9,10 @@ pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
 pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(3);
 /// キュアウーンズのスキル ID
 pub(super) const CURE_WOUNDS_SKILL_ID: SkillId = SkillId(4);
+/// ホーリーウエポンのスキル ID
+pub(super) const HOLY_WEAPON_SKILL_ID: SkillId = SkillId(5);
 /// ブレスドアーマーのスキル ID
-pub(super) const BLESSED_ARMOR_SKILL_ID: SkillId = SkillId(5);
+pub(super) const BLESSED_ARMOR_SKILL_ID: SkillId = SkillId(6);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_SKILL_NAME: &str = "{skill_name}";
@@ -83,6 +85,17 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             target: TargetScope::SingleAlly,
             effect: Effect::Condition {
                 condition_id: BLESSED_ARMOR_CONDITION_ID,
+            },
+            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+        },
+        Skill {
+            id: HOLY_WEAPON_SKILL_ID,
+            name: "ホーリーウエポン".to_string(),
+            description: "みかたすべての\nぶきを\nきょうかする".to_string(),
+            cost: Some(Cost::Mp(9)),
+            target: TargetScope::AllAllies,
+            effect: Effect::Condition {
+                condition_id: HOLY_WEAPON_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
         },

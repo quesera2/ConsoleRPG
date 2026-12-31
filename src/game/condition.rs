@@ -1,24 +1,44 @@
 /// ブレスドアーマーのID
 pub(crate) const BLESSED_ARMOR_CONDITION_ID: ConditionId = ConditionId(1);
+/// ホーリーウエポンのID
+pub(crate) const HOLY_WEAPON_CONDITION_ID: ConditionId = ConditionId(2);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_CONDITION_NAME: &str = "{condition_name}";
 
 pub(crate) fn create_conditions() -> Vec<Condition> {
-    vec![Condition {
-        id: BLESSED_ARMOR_CONDITION_ID,
-        name: "ブレスドアーマー".to_string(),
-        added_message_format: format!("{FORMAT_ACTOR_NAME}のぼうぐがしゅくふくのひかりをおびた！"),
-        expired_message_format: format!(
-            "{FORMAT_ACTOR_NAME}のぼうぐからしゅくふくのひかりがきえた！"
-        ),
-        modifiers: vec![ConditionModifier {
-            target_attribute: TargetAttribute::DamageTaken,
-            operation: ModifierOperation::Add,
-            amount: -2,
-        }],
-        duration: 3,
-    }]
+    vec![
+        Condition {
+            id: BLESSED_ARMOR_CONDITION_ID,
+            name: "ブレスドアーマー".to_string(),
+            added_message_format: format!(
+                "{FORMAT_ACTOR_NAME}のぼうぐがしゅくふくのひかりをおびた！"
+            ),
+            expired_message_format: format!(
+                "{FORMAT_ACTOR_NAME}のぼうぐからしゅくふくのひかりがきえた！"
+            ),
+            modifiers: vec![ConditionModifier {
+                target_attribute: TargetAttribute::DamageTaken,
+                operation: ModifierOperation::Add,
+                amount: -2,
+            }],
+            duration: 3,
+        },
+        Condition {
+            id: HOLY_WEAPON_CONDITION_ID,
+            name: "ホーリーウエポン".to_string(),
+            added_message_format: format!("{FORMAT_ACTOR_NAME}のぶきがせいなるひかりをおびた！"),
+            expired_message_format: format!(
+                "{FORMAT_ACTOR_NAME}のぶきからせいなるひかりがきえた！"
+            ),
+            modifiers: vec![ConditionModifier {
+                target_attribute: TargetAttribute::WeaponDamageDealt,
+                operation: ModifierOperation::Multiply,
+                amount: 150,
+            }],
+            duration: 3,
+        },
+    ]
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

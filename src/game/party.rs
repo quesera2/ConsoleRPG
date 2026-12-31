@@ -1,7 +1,7 @@
 use crate::game::condition::ActiveCondition;
 use crate::game::skill::{
-    BLESSED_ARMOR_SKILL_ID, CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, SkillId,
-    THUNDER_WAVE_SKILL_ID,
+    BLESSED_ARMOR_SKILL_ID, CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, HOLY_WEAPON_SKILL_ID,
+    SkillId, THUNDER_WAVE_SKILL_ID,
 };
 use crate::game::status::{Pool, Status, Vitals};
 use crate::game::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
@@ -47,6 +47,7 @@ pub(crate) fn create_party_data() -> Vec<PartyData> {
                 THUNDER_WAVE_SKILL_ID,
                 CURE_WOUNDS_SKILL_ID,
                 BLESSED_ARMOR_SKILL_ID,
+                HOLY_WEAPON_SKILL_ID,
             ]),
             weapon: QUARTERSTAFF,
         },

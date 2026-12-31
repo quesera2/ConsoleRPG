@@ -5,6 +5,14 @@ use crate::game::skill::{SkillId, TargetScope};
 use crate::game::world::World;
 use rand::rngs::StdRng;
 
+/// 呪文の対象をどう決めるか
+enum TargetDecision {
+    /// 対象が決まっているので、すぐに行動を確定する
+    Decided(Selection),
+    /// プレイヤーに対象を選ばせるウインドウを開く
+    Ask(CommandSelect),
+}
+
 impl MemberCommandInput {
     /// 呪文選択
     pub(super) fn handle_spell_select(
@@ -24,23 +32,26 @@ impl MemberCommandInput {
                     return None;
                 }
                 let spell = world.skill(*spell_id);
-                match spell.target {
-                    TargetScope::Myself | TargetScope::AllAllies => {
-                        todo!("この辺も未実装")
-                    }
-                    TargetScope::SingleAlly => self.push_command(CommandSelect::PartyMember {
+                let decision = match spell.target {
+                    TargetScope::Myself => TargetDecision::Decided(Selection::MySelf),
+                    TargetScope::AllAllies => TargetDecision::Decided(Selection::PartyAll),
+                    TargetScope::OpponentAll => TargetDecision::Decided(Selection::EnemyAll),
+                    TargetScope::SingleAlly => TargetDecision::Ask(CommandSelect::PartyMember {
                         cursor_position: 0,
                         skill_id: spell.id,
                     }),
                     TargetScope::SingleOpponent | TargetScope::OpponentGroup => {
-                        self.push_command(CommandSelect::Enemy {
+                        TargetDecision::Ask(CommandSelect::Enemy {
                             cursor_position: 0,
                             skill_id: spell.id,
-                        });
+                        })
                     }
-                    TargetScope::OpponentAll => {
-                        return self.confirm_action(world, rng, spell.id, Selection::EnemyAll);
+                };
+                match decision {
+                    TargetDecision::Decided(selection) => {
+                        return self.confirm_action(world, rng, spell.id, selection);
                     }
+                    TargetDecision::Ask(command) => self.push_command(command),
                 }
             }
             MenuEvent::Cancel => {

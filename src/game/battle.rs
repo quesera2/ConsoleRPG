@@ -12,6 +12,8 @@ use turn_resolver::TurnResolver;
 /// 選択した対象を示す
 #[derive(Copy, Clone, Debug)]
 pub(crate) enum Selection {
+    /// 自分自身
+    MySelf,
     /// 味方ひとり（味方専用）
     PartyMember(PartyMemberId),
     /// 味方グループ（敵専用：味方全体は１グループとして扱う）
