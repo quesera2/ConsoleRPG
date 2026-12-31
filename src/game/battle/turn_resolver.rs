@@ -39,6 +39,12 @@ impl<'a> TurnResolver<'a> {
             .push_back(BattleEvent::message(message, effect));
     }
 
+    fn push_effect_event(&mut self, effect: MessageEffect) {
+        self.world.state.apply(effect);
+        self.battle_event_queue
+            .push_back(BattleEvent::effect(effect));
+    }
+
     pub(super) fn push_clear_details_event(&mut self) {
         self.battle_event_queue.push_back(BattleEvent::ClearDetails);
     }
@@ -92,6 +98,9 @@ impl<'a> TurnResolver<'a> {
                     self.resolve_damage(action.actor, target_unit, check, power)
                 }
                 Effect::Heal { power } => self.resolve_heal(target_unit, power),
+                Effect::Condition { condition_id } => {
+                    self.resolve_condition(target_unit, condition_id)
+                }
             }
         }
     }
@@ -171,6 +180,10 @@ impl<'a> TurnResolver<'a> {
         self.push_heal_message(target_unit, heal_result.amount);
     }
 
+    fn resolve_condition(&mut self, target_unit: GameUnit, condition_id: ConditionId) {
+        self.push_condition_added_message(target_unit, condition_id);
+    }
+
     fn push_miss_message(&mut self, defender_unit: GameUnit) {
         let name = self.world.name(defender_unit);
         let message = match defender_unit {
@@ -209,24 +222,45 @@ impl<'a> TurnResolver<'a> {
         );
     }
 
-    /// 状態異常の解消イベントを積む
-    fn push_condition_expired_message(&mut self, unit: GameUnit, condition_id: ConditionId) {
-        let actor_name = self.world.name(unit);
+    /// 状態異常の開始イベントを積む
+    fn push_condition_added_message(&mut self, unit: GameUnit, condition_id: ConditionId) {
         let condition = self.world.master.condition(condition_id);
-        let message = condition.format_expired_message(&actor_name);
-        let effect = MessageEffect::TickCondition { unit, condition_id };
+        let effect = MessageEffect::UpdateCondition {
+            unit,
+            id: condition_id,
+            remaining_turns: condition.duration,
+        };
+        let message = condition.format_added_message(&self.world.name(unit));
 
-        self.push_clear_all_event();
         self.push_message_event(message, Some(effect));
     }
 
     /// 状態異常のターン数減少イベントを積む
-    fn push_condition_decrement_event(&mut self, unit: GameUnit, condition_id: ConditionId) {
-        let effect = MessageEffect::TickCondition { unit, condition_id };
-        self.world.state.apply(effect);
+    fn push_condition_decrement_event(
+        &mut self,
+        unit: GameUnit,
+        condition_id: ConditionId,
+        remaining_turns: u32,
+    ) {
+        let effect = MessageEffect::UpdateCondition {
+            unit,
+            id: condition_id,
+            remaining_turns,
+        };
 
-        self.battle_event_queue
-            .push_back(BattleEvent::effect(effect));
+        // 効果が切れたときはメッセージ表示
+        if remaining_turns == 0 {
+            let message = self
+                .world
+                .master
+                .condition(condition_id)
+                .format_expired_message(&self.world.name(unit));
+
+            self.push_clear_all_event();
+            self.push_message_event(message, Some(effect));
+        } else {
+            self.push_effect_event(effect);
+        }
     }
 
     /// スキルの選択範囲と `action` の選択範囲の組み合わせから、実際に影響が及ぶ範囲を返す
@@ -338,12 +372,11 @@ impl<'a> TurnResolver<'a> {
             .collect();
 
         for (unit, condition) in targets {
-            if condition.expires_next() {
-                // このターンで効果が切れる場合はメッセージを表示
-                self.push_condition_expired_message(unit, condition.id);
-            } else {
-                self.push_condition_decrement_event(unit, condition.id);
-            }
+            self.push_condition_decrement_event(
+                unit,
+                condition.id,
+                condition.remaining_turns.saturating_sub(1),
+            );
         }
     }
 }
@@ -356,8 +389,8 @@ mod tests {
     use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::create_party_data;
     use crate::game::skill::{
-        CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, THUNDER_WAVE_SKILL_ID,
-        create_skills,
+        BLESSED_ARMOR_SKILL_ID, CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID,
+        THUNDER_WAVE_SKILL_ID, create_skills,
     };
     use rand::SeedableRng;
 
@@ -745,9 +778,10 @@ mod tests {
         assert_eq!(texts(&events), Vec::<&str>::new());
         assert_eq!(
             effects(&events),
-            vec![MessageEffect::TickCondition {
+            vec![MessageEffect::UpdateCondition {
                 unit: HERO.into(),
-                condition_id: BLESSED_ARMOR_CONDITION_ID,
+                id: BLESSED_ARMOR_CONDITION_ID,
+                remaining_turns: 1,
             }]
         );
     }
@@ -758,13 +792,14 @@ mod tests {
 
         assert_eq!(
             texts(&events),
-            vec!["ゆうしゃのブレスドアーマーのこうかがきえた！"]
+            vec!["ゆうしゃのぼうぐからしゅくふくのひかりがきえた！"]
         );
         assert_eq!(
             effects(&events),
-            vec![MessageEffect::TickCondition {
+            vec![MessageEffect::UpdateCondition {
                 unit: HERO.into(),
-                condition_id: BLESSED_ARMOR_CONDITION_ID,
+                id: BLESSED_ARMOR_CONDITION_ID,
+                remaining_turns: 0,
             }]
         );
     }
@@ -835,5 +870,85 @@ mod tests {
         let conditions = resolver.world.state.conditions(HERO.into());
         assert_eq!(conditions.len(), 1);
         assert_eq!(conditions[0].remaining_turns, 2);
+    }
+    // --- 状態をかける ---
+
+    #[test]
+    fn blessed_armor_adds_condition_with_message() {
+        let events = resolve_one(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO), 0);
+
+        assert_eq!(
+            texts(&events),
+            vec![
+                "けんじゃはブレスドアーマーをとなえた！",
+                "ゆうしゃのぼうぐがしゅくふくのひかりをおびた！",
+            ]
+        );
+        assert!(effects(&events).contains(&MessageEffect::UpdateCondition {
+            unit: HERO.into(),
+            id: BLESSED_ARMOR_CONDITION_ID,
+            remaining_turns: 3,
+        }));
+    }
+
+    #[test]
+    fn blessed_armor_updates_working_world() {
+        // 作業用の World にもかかるので、同じターンのあとの行動に補正が反映される
+        let mut rng = StdRng::seed_from_u64(0);
+        let mut resolver = TurnResolver::new(world(), &mut rng);
+
+        resolver.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+
+        assert_eq!(
+            resolver.world.state.conditions(HERO.into()),
+            &[ActiveCondition::new(BLESSED_ARMOR_CONDITION_ID, 3)]
+        );
+    }
+
+    #[test]
+    fn recasting_blessed_armor_resets_remaining_turns() {
+        // かけ直すと、残りターンは継続ターン数に戻る（重ならない）
+        let world = world_with_blessed_armor(HERO.into(), 1);
+        let mut rng = StdRng::seed_from_u64(0);
+        let mut resolver = TurnResolver::new(world, &mut rng);
+
+        resolver.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+
+        assert_eq!(
+            resolver.world.state.conditions(HERO.into()),
+            &[ActiveCondition::new(BLESSED_ARMOR_CONDITION_ID, 3)]
+        );
+    }
+
+    #[test]
+    fn blessed_armor_reduces_damage_after_cast() {
+        // ブレスドアーマー（受けるダメージ -2）をかけた World では、ゆうしゃへのダメージが 2 減る
+        let enemy_attack = GameAction {
+            actor: enemy(0),
+            skill_id: NORMAL_ATTACK_SKILL_ID,
+            selection: Selection::PartyGroup,
+        };
+        let mut cast_rng = StdRng::seed_from_u64(0);
+        let mut caster = TurnResolver::new(world(), &mut cast_rng);
+        caster.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+        let blessed_world = caster.world.clone();
+
+        for seed in 0..100 {
+            let base = resolve_in(world(), enemy_attack, seed);
+            let reduced = resolve_in(blessed_world.clone(), enemy_attack, seed);
+            // 狙われる相手も同じシードなら同じ。ゆうしゃが狙われたときだけ比べる
+            let hero_damage = |events: &VecDeque<BattleEvent>| {
+                events.iter().find_map(|e| match e {
+                    BattleEvent::Message {
+                        effect: Some(MessageEffect::Damage { unit, amount }),
+                        ..
+                    } if *unit == GameUnit::from(HERO) => Some(*amount),
+                    _ => None,
+                })
+            };
+            if let (Some(base), Some(reduced)) = (hero_damage(&base), hero_damage(&reduced)) {
+                assert_eq!(reduced, base.saturating_sub(2).max(1));
+            }
+        }
     }
 }

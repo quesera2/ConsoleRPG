@@ -51,10 +51,11 @@ pub(crate) enum MessageEffect {
     Defeat { unit: GameUnit },
     /// コストの支払い
     PayCost { unit: GameUnit, cost: Cost },
-    /// 状態異常のターン減少
-    TickCondition {
+    /// 状態異常の更新
+    UpdateCondition {
         unit: GameUnit,
-        condition_id: ConditionId,
+        id: ConditionId,
+        remaining_turns: u32,
     },
 }
 
@@ -65,7 +66,7 @@ impl MessageEffect {
             | MessageEffect::Heal { unit, .. }
             | MessageEffect::Defeat { unit }
             | MessageEffect::PayCost { unit, .. }
-            | MessageEffect::TickCondition { unit, .. } => *unit,
+            | MessageEffect::UpdateCondition { unit, .. } => *unit,
         }
     }
 }
@@ -100,7 +101,7 @@ impl HpChangedReason {
                     None
                 }
             }
-            MessageEffect::Defeat { .. } | MessageEffect::TickCondition { .. } => None,
+            MessageEffect::Defeat { .. } | MessageEffect::UpdateCondition { .. } => None,
         }
     }
 }
@@ -367,14 +368,27 @@ impl BattleState {
                     }
                 }
             }
-            MessageEffect::TickCondition { unit, condition_id } => {
+            MessageEffect::UpdateCondition {
+                unit,
+                id,
+                remaining_turns,
+            } => {
                 if let Some(conditions) = self.conditions_mut(unit) {
-                    conditions.retain_mut(|c| {
-                        if c.id == condition_id {
-                            c.remaining_turns = c.remaining_turns.saturating_sub(1);
+                    let position = conditions.iter().position(|c| c.id == id);
+                    match (position, remaining_turns) {
+                        (Some(position), 0) => {
+                            conditions.remove(position);
                         }
-                        c.remaining_turns > 0
-                    });
+                        (Some(position), remaining_turns) => {
+                            conditions[position].remaining_turns = remaining_turns
+                        }
+                        (None, 0) => {
+                            debug_assert!(false, "残り0ターンの状態を新しく付けようとした：{id:?}")
+                        }
+                        (None, remaining_turns) => {
+                            conditions.push(ActiveCondition::new(id, remaining_turns))
+                        }
+                    }
                 }
             }
         }
@@ -893,31 +907,42 @@ mod tests {
             .push(condition);
     }
 
-    fn tick_blessed_armor(unit: GameUnit) -> MessageEffect {
-        MessageEffect::TickCondition {
+    fn update_blessed_armor(unit: GameUnit, remaining_turns: u32) -> MessageEffect {
+        MessageEffect::UpdateCondition {
             unit,
-            condition_id: BLESSED_ARMOR_CONDITION_ID,
+            id: BLESSED_ARMOR_CONDITION_ID,
+            remaining_turns,
         }
     }
 
     #[test]
-    fn tick_condition_decreases_remaining_turns_until_removed() {
+    fn update_condition_adds_new_condition() {
+        let mut world = world();
+
+        world.state.apply(update_blessed_armor(enemy(0), 3));
+
+        assert_eq!(remaining_turns(&world), vec![3]);
+    }
+
+    #[test]
+    fn update_condition_overwrites_remaining_turns_until_removed() {
         let mut world = world();
         add_condition(&mut world, blessed_armor());
 
-        world.state.apply(tick_blessed_armor(enemy(0)));
+        world.state.apply(update_blessed_armor(enemy(0), 2));
         assert_eq!(remaining_turns(&world), vec![2]);
 
-        world.state.apply(tick_blessed_armor(enemy(0)));
-        assert_eq!(remaining_turns(&world), vec![1]);
+        // 増やす方向にも上書きできる（かけ直し）
+        world.state.apply(update_blessed_armor(enemy(0), 3));
+        assert_eq!(remaining_turns(&world), vec![3]);
 
-        world.state.apply(tick_blessed_armor(enemy(0)));
+        world.state.apply(update_blessed_armor(enemy(0), 0));
         assert_eq!(remaining_turns(&world), Vec::<u32>::new());
     }
 
     #[test]
-    fn tick_condition_keeps_other_conditions() {
-        // 残り1ターンの別の状態があっても、指定した状態だけが減る
+    fn update_condition_keeps_other_conditions() {
+        // 別の状態は、上書きしても外しても残る
         let mut world = world();
         let other = ActiveCondition {
             id: ConditionId(99),
@@ -926,19 +951,31 @@ mod tests {
         add_condition(&mut world, other);
         add_condition(&mut world, blessed_armor());
 
-        world.state.apply(tick_blessed_armor(enemy(0)));
-
+        world.state.apply(update_blessed_armor(enemy(0), 2));
         assert_eq!(remaining_turns(&world), vec![1, 2]);
+
+        world.state.apply(update_blessed_armor(enemy(0), 0));
+        assert_eq!(remaining_turns(&world), vec![1]);
     }
 
     #[test]
-    fn tick_condition_of_unknown_or_other_unit_is_ignored() {
+    fn update_condition_does_not_touch_unknown_or_other_unit() {
+        // 存在しないユニットへの更新は無視され、別のユニットへの更新は敵 0 に影響しない
         let mut world = world();
         add_condition(&mut world, blessed_armor());
 
-        world.state.apply(tick_blessed_armor(enemy(99)));
-        world.state.apply(tick_blessed_armor(enemy(1)));
+        world.state.apply(update_blessed_armor(enemy(99), 1));
+        world.state.apply(update_blessed_armor(enemy(1), 1));
 
         assert_eq!(remaining_turns(&world), vec![3]);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "残り0ターンの状態を新しく付けようとした")]
+    fn adding_condition_with_zero_turns_panics_in_debug() {
+        let mut world = world();
+
+        world.state.apply(update_blessed_armor(enemy(0), 0));
     }
 }

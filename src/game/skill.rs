@@ -1,3 +1,4 @@
+use crate::game::condition::{BLESSED_ARMOR_CONDITION_ID, ConditionId};
 use crate::game::dice::{D6, Dice};
 
 /// 通常攻撃のスキル ID
@@ -8,6 +9,8 @@ pub(super) const FIRE_BOLT_SKILL_ID: SkillId = SkillId(2);
 pub(super) const THUNDER_WAVE_SKILL_ID: SkillId = SkillId(3);
 /// キュアウーンズのスキル ID
 pub(super) const CURE_WOUNDS_SKILL_ID: SkillId = SkillId(4);
+/// ブレスドアーマーのスキル ID
+pub(super) const BLESSED_ARMOR_SKILL_ID: SkillId = SkillId(5);
 
 const FORMAT_ACTOR_NAME: &str = "{actor_name}";
 const FORMAT_SKILL_NAME: &str = "{skill_name}";
@@ -26,7 +29,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
         Skill {
             id: FIRE_BOLT_SKILL_ID,
             name: "ファイアボルト".to_string(),
-            description: "てき１たいに\nひのやをとばす".to_string(),
+            description: "てき１たいに\nひのやをとばし\nこうげきする".to_string(),
             cost: Some(Cost::Mp(4)),
             target: TargetScope::SingleOpponent,
             effect: Effect::Damage {
@@ -43,7 +46,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
         Skill {
             id: THUNDER_WAVE_SKILL_ID,
             name: "サンダーウェイブ".to_string(),
-            description: "てきグループを\nしびれさせる".to_string(),
+            description: "てきグループを\nしびれさせて\nこうげきする".to_string(),
             cost: Some(Cost::Mp(11)),
             target: TargetScope::OpponentGroup,
             effect: Effect::Damage {
@@ -69,6 +72,17 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     dice: D6,
                     count: 1,
                 },
+            },
+            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
+        },
+        Skill {
+            id: BLESSED_ARMOR_SKILL_ID,
+            name: "ブレスドアーマー".to_string(),
+            description: "みかたひとりの\nぼうぐを\nきょうかする".to_string(),
+            cost: Some(Cost::Mp(4)),
+            target: TargetScope::SingleAlly,
+            effect: Effect::Condition {
+                condition_id: BLESSED_ARMOR_CONDITION_ID,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
         },
@@ -147,6 +161,8 @@ pub(super) enum Effect {
     },
     /// 回復
     Heal { power: Power },
+    /// 状態異常
+    Condition { condition_id: ConditionId },
 }
 
 /// 消費コスト

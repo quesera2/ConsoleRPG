@@ -261,10 +261,10 @@ mod tests {
         matches!(
             event,
             BattleEvent::Message {
-                effect: Some(MessageEffect::TickCondition { .. }),
+                effect: Some(MessageEffect::UpdateCondition { .. }),
                 ..
             } | BattleEvent::Effect {
-                effect: MessageEffect::TickCondition { .. }
+                effect: MessageEffect::UpdateCondition { .. }
             }
         )
     }
