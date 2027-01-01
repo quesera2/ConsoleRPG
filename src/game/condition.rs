@@ -1,3 +1,6 @@
+use crate::game::dice::D6;
+use crate::game::skill::{DamageKind, Power};
+
 /// ぼうぎょのID
 pub(crate) const GUARD_CONDITION_ID: ConditionId = ConditionId(0);
 /// ブレスドアーマーのID
@@ -15,11 +18,7 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
             name: "ぼうぎょ".to_string(),
             added_message_format: None,
             expired_message_format: None,
-            modifiers: vec![ConditionModifier {
-                target_attribute: TargetAttribute::DamageTaken,
-                operation: ModifierOperation::Multiply,
-                amount: 50,
-            }],
+            modifiers: vec![ConditionModifier::Guard],
             duration: 1,
         },
         Condition {
@@ -31,10 +30,14 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
             expired_message_format: Some(format!(
                 "{FORMAT_ACTOR_NAME}のぼうぐからしゅくふくのひかりがきえた！"
             )),
-            modifiers: vec![ConditionModifier {
-                target_attribute: TargetAttribute::DamageTaken,
-                operation: ModifierOperation::Add,
-                amount: -2,
+            modifiers: vec![ConditionModifier::DamageReduction {
+                attack_type: AttackType::All,
+                power: Power {
+                    flat: 2,
+                    dice: D6,
+                    count: 0,
+                    element: None,
+                },
             }],
             duration: 3,
         },
@@ -47,10 +50,14 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
             expired_message_format: Some(format!(
                 "{FORMAT_ACTOR_NAME}のぶきからせいなるひかりがきえた！"
             )),
-            modifiers: vec![ConditionModifier {
-                target_attribute: TargetAttribute::WeaponDamageDealt,
-                operation: ModifierOperation::Multiply,
-                amount: 150,
+            modifiers: vec![ConditionModifier::ExtraDamage {
+                attack_type: AttackType::Weapon,
+                power: Power {
+                    flat: 0,
+                    dice: D6,
+                    count: 2,
+                    element: Some(DamageKind::Holy),
+                },
             }],
             duration: 3,
         },
@@ -106,28 +113,45 @@ impl Condition {
     }
 }
 
+/// 補正の対象になる攻撃の種類
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) struct ConditionModifier {
-    /// 対象
-    pub(super) target_attribute: TargetAttribute,
-    /// 効果のかかり方
-    pub(super) operation: ModifierOperation,
-    /// 効果量、[`Self::operation`] が [ModifierOperation::Multiply] の場合、パーセンテージを入れる
-    pub(super) amount: i32,
+pub(super) enum AttackType {
+    /// 武器
+    Weapon,
+    /// 魔法
+    Magic,
+    /// すべて
+    All,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum TargetAttribute {
-    /// 与える武器ダメージの補正
-    WeaponDamageDealt,
-    /// 受けるダメージの補正
-    DamageTaken,
+pub(super) enum ConditionModifier {
+    /// 追加ダメージ
+    ExtraDamage {
+        attack_type: AttackType,
+        power: Power,
+    },
+    /// ダメージ軽減、`power` の属性が `None` なら属性を問わず軽減する
+    DamageReduction {
+        attack_type: AttackType,
+        power: Power,
+    },
+    /// 防御
+    Guard,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum ModifierOperation {
-    Add,
-    Multiply,
+impl ConditionModifier {
+    /// `attack` の攻撃で使う補正か
+    pub(super) fn applies_to(self, attack: AttackType) -> bool {
+        match self {
+            ConditionModifier::ExtraDamage { attack_type, .. }
+            | ConditionModifier::DamageReduction { attack_type, .. } => {
+                attack_type == AttackType::All || attack_type == attack
+            }
+            // 防御は物理と魔法両方に影響する
+            ConditionModifier::Guard => true,
+        }
+    }
 }
 
 #[cfg(test)]

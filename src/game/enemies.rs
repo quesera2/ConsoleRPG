@@ -90,8 +90,8 @@ const SLIME: EnemyData = EnemyData {
             flat: 0,
             dice: D6,
             count: 1,
+            element: Some(DamageKind::Strike),
         },
-        element: DamageKind::Strike,
     },
     art: EnemyArt { lines: SLIME_ART },
 };

@@ -58,8 +58,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     flat: 0,
                     dice: D6,
                     count: 2,
+                    element: Some(DamageKind::Fire),
                 },
-                element: DamageKind::Fire,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
@@ -76,8 +76,8 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     flat: 0,
                     dice: D6,
                     count: 2,
+                    element: Some(DamageKind::Lightning),
                 },
-                element: DamageKind::Lightning,
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
@@ -93,6 +93,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     flat: 5,
                     dice: D6,
                     count: 1,
+                    element: Some(DamageKind::Holy),
                 },
             },
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
@@ -172,6 +173,8 @@ pub(super) struct Power {
     pub(super) dice: Dice,
     /// ダイス回数
     pub(super) count: u32,
+    /// 属性
+    pub(super) element: Option<DamageKind>,
 }
 
 /// 攻撃手段（判定・威力・属性）
@@ -181,7 +184,6 @@ pub(super) struct Power {
 pub(super) struct AttackMethod {
     pub(super) check: Check,
     pub(super) power: Power,
-    pub(super) element: DamageKind,
 }
 
 /// スキル効果
@@ -190,11 +192,7 @@ pub(super) enum Effect {
     /// 攻撃手段に依存した攻撃
     AttackMethod,
     /// スキル固定ダメージ攻撃
-    Damage {
-        check: Check,
-        power: Power,
-        element: DamageKind,
-    },
+    Damage { check: Check, power: Power },
     /// 回復
     Heal { power: Power },
     /// 状態異常
@@ -209,7 +207,7 @@ pub(crate) enum Cost {
 }
 
 /// 属性（フレーバー）
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
 pub(super) enum DamageKind {
     Slash,
     Strike,
@@ -217,6 +215,7 @@ pub(super) enum DamageKind {
     Fire,
     Cold,
     Lightning,
+    Holy,
 }
 
 /// スキル実行タイミング

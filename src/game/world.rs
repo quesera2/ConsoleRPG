@@ -440,11 +440,10 @@ impl BattleState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::condition::{
-        BLESSED_ARMOR_CONDITION_ID, ModifierOperation, TargetAttribute, create_conditions,
-    };
+    use crate::game::condition::{AttackType, BLESSED_ARMOR_CONDITION_ID, create_conditions};
+    use crate::game::dice::D6;
     use crate::game::enemies::{EnemyGroupId, EnemyType};
-    use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, create_skills};
+    use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, Power, create_skills};
     use crate::game::weapon::LONG_SWORD;
     use std::collections::BTreeSet;
 
@@ -868,10 +867,14 @@ mod tests {
 
             assert_eq!(
                 world.condition_modifiers(unit),
-                vec![ConditionModifier {
-                    target_attribute: TargetAttribute::DamageTaken,
-                    operation: ModifierOperation::Add,
-                    amount: -2,
+                vec![ConditionModifier::DamageReduction {
+                    attack_type: AttackType::All,
+                    power: Power {
+                        flat: 2,
+                        dice: D6,
+                        count: 0,
+                        element: None,
+                    },
                 }]
             );
             assert_eq!(world.condition_modifiers(other), vec![]);

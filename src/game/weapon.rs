@@ -18,8 +18,8 @@ pub(super) const LONG_SWORD: Weapon = Weapon {
             flat: 0,
             dice: D8,
             count: 1,
+            element: Some(DamageKind::Slash),
         },
-        element: DamageKind::Slash,
     },
 };
 
@@ -31,7 +31,7 @@ pub(super) const QUARTERSTAFF: Weapon = Weapon {
             flat: 0,
             dice: D6,
             count: 1,
+            element: Some(DamageKind::Strike),
         },
-        element: DamageKind::Strike,
     },
 };

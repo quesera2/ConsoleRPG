@@ -1091,8 +1091,8 @@ mod tests {
     }
 
     #[test]
-    fn holy_weapon_multiplies_weapon_damage() {
-        // ホーリーウエポン（武器で与えるダメージ ×1.5、四捨五入）がかかったゆうしゃの通常攻撃
+    fn holy_weapon_adds_dice_to_weapon_damage() {
+        // ホーリーウエポン（武器のダメージ + 2d6 聖）がかかったゆうしゃの通常攻撃
         let mut world_with_holy_weapon = world();
         world_with_holy_weapon
             .state
@@ -1104,11 +1104,11 @@ mod tests {
             let attack = action(HERO, NORMAL_ATTACK_SKILL_ID);
             let base = total_damage(&resolve_one(attack, seed));
             let boosted = total_damage(&resolve_in(world_with_holy_weapon.clone(), attack, seed));
-            if base >= 2 {
-                assert_eq!(boosted, (f64::from(base) * 1.5).round() as u32);
+            if base == 0 {
+                // 外れたら追加ダメージも出ない
+                assert_eq!(boosted, 0);
             } else {
-                // 最低保証の 1 は、元の値が 1 なのか 0 以下なのか区別できない
-                assert!(boosted == base || boosted == 2);
+                assert!((2..=12).contains(&(boosted - base)));
             }
         }
     }
