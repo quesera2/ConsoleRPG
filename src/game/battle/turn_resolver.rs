@@ -4,8 +4,8 @@ use crate::game::condition::{ActiveCondition, ConditionId};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
 use crate::game::skill::{
-    AttackType, Cost, EffectKind, EffectTrigger, Power, ResistEffect, Skill, SkillActivation,
-    SkillEffect, TargetScope,
+    AttackType, BaseDamage, Cost, EffectKind, EffectTrigger, Power, ResistEffect, Skill,
+    SkillActivation, SkillEffect, TargetScope,
 };
 use crate::game::status::Status;
 use crate::game::world::{GameUnit, MessageEffect, Side, World};
@@ -258,23 +258,24 @@ impl<'a> TurnResolver<'a> {
             self.push_message_event(message);
         }
 
-        match effect.kind {
-            EffectKind::AttackMethod => {
-                let attack_method = self.world.attack_method(actor_unit);
-                self.deal_damage(
-                    AttackType::Weapon,
-                    check_result,
-                    actor_unit,
-                    target_unit,
-                    attack_method.power,
-                );
+        match &effect.kind {
+            EffectKind::Damage {
+                attack_type,
+                base_damage,
+                extra,
+            } => {
+                let mut powers = match base_damage {
+                    BaseDamage::Weapon { extra_dice } => {
+                        self.world.weapon(actor_unit).with_extra_dice(*extra_dice)
+                    }
+                    BaseDamage::Fixed { power } => vec![*power],
+                };
+                powers.extend(extra);
+                self.deal_damage(*attack_type, check_result, actor_unit, target_unit, &powers);
             }
-            EffectKind::Damage { attack_type, power } => {
-                self.deal_damage(attack_type, check_result, actor_unit, target_unit, power);
-            }
-            EffectKind::Heal { power } => self.restore_hp(target_unit, power),
+            EffectKind::Heal { power } => self.restore_hp(target_unit, *power),
             EffectKind::Condition { condition_id } => {
-                self.add_condition(check_result, target_unit, condition_id);
+                self.add_condition(check_result, target_unit, *condition_id);
             }
         }
 
@@ -291,7 +292,7 @@ impl<'a> TurnResolver<'a> {
         check_result: CheckResult,
         actor_unit: GameUnit,
         target_unit: GameUnit,
-        power: Power,
+        powers: &[Power],
     ) {
         // ミスの場合はダメージ表示をしない
         match check_result {
@@ -304,10 +305,9 @@ impl<'a> TurnResolver<'a> {
             attack_type,
             check_result,
             self.world.state.status(actor_unit),
-            self.world.state.status(target_unit),
             &self.world.condition_modifiers(actor_unit),
             &self.world.condition_modifiers(target_unit),
-            power,
+            powers,
             self.rng,
         );
 
@@ -537,11 +537,13 @@ impl<'a> TurnResolver<'a> {
 mod tests {
     use super::*;
     use crate::game::battle::tests::{effects, texts};
-    use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
+    use crate::game::dice::D6;
+    use crate::game::skill::{DamageKind, NORMAL_ATTACK_SKILL_ID, SkillId};
     use crate::game::test_data::{
         TEST_ATTACK_AND_CONDITION_SKILL_ID, TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID,
-        TEST_GROUP_ATTACK_SPELL_ID, TEST_GUARD_CONDITION_ID, TEST_HEAL_AND_REDUCTION_SPELL_ID,
-        TEST_HEAL_SPELL_ID, TEST_MAGE_ID, TEST_MAGIC_BOOST_SPELL_ID, TEST_REDUCTION_CONDITION_ID,
+        TEST_FLAME_SLASH_SKILL_ID, TEST_GROUP_ATTACK_SPELL_ID, TEST_GUARD_CONDITION_ID,
+        TEST_HEAL_AND_REDUCTION_SPELL_ID, TEST_HEAL_SPELL_ID, TEST_MAGE_ID,
+        TEST_MAGIC_BOOST_SPELL_ID, TEST_POWER_SLASH_SKILL_ID, TEST_REDUCTION_CONDITION_ID,
         TEST_REDUCTION_SPELL_ID, TEST_SHORTEN_SPELL_ID, TEST_WEAPON_BOOST_CONDITION_ID,
         TEST_WEAPON_BOOST_SPELL_ID, test_world, test_world_with_two_groups,
     };
@@ -1358,5 +1360,77 @@ mod tests {
             }
         }
         assert!(resist_count > 0);
+    }
+
+    // --- 武器と技の追加ダメージ ---
+
+    /// 通常攻撃と、同じ出目で固定値 10 の追加がある攻撃を比べて、差が `expected_diff` か確かめる
+    fn assert_extra_damage(world: &World, skill_id: SkillId, expected_diff: u32) {
+        let mut hit_count = 0;
+        for seed in 0..100 {
+            let normal = action(TEST_FIGHTER_ID, NORMAL_ATTACK_SKILL_ID);
+            let base = total_damage(&resolve_one(normal, seed));
+            let boosted_events = resolve_in(world.clone(), action(TEST_FIGHTER_ID, skill_id), seed);
+
+            if base == 0 {
+                // 外れたら追加ダメージも出ない
+                assert_eq!(total_damage(&boosted_events), 0, "seed={seed}");
+            } else {
+                hit_count += 1;
+                assert_eq!(
+                    total_damage(&boosted_events),
+                    base + expected_diff,
+                    "seed={seed}"
+                );
+                // 属性が違っても、1回の攻撃のダメージは1つにまとめて表示する
+                assert_eq!(damaged_units(&boosted_events).len(), 1, "seed={seed}");
+            }
+        }
+        assert!(hit_count > 0);
+    }
+
+    /// テスト戦士の武器に、聖 10 の追加ダメージが付いている World
+    fn world_with_holy_sword() -> World {
+        let mut world = test_world();
+        world.master.party_data[0].weapon.powers.push(Power {
+            flat: 10,
+            dice: D6,
+            count: 0,
+            element: Some(DamageKind::Holy),
+        });
+        world
+    }
+
+    #[test]
+    fn weapon_can_have_extra_damage() {
+        assert_extra_damage(&world_with_holy_sword(), NORMAL_ATTACK_SKILL_ID, 10);
+    }
+
+    #[test]
+    fn skill_can_add_extra_damage_to_weapon() {
+        assert_extra_damage(&test_world(), TEST_FLAME_SLASH_SKILL_ID, 10);
+    }
+
+    #[test]
+    fn extra_damage_of_weapon_and_skill_are_added_together() {
+        assert_extra_damage(&world_with_holy_sword(), TEST_FLAME_SLASH_SKILL_ID, 20);
+    }
+
+    #[test]
+    fn skill_can_increase_weapon_dice() {
+        // 1d6 → 3d6。命中は 3d6 + 3 = 6〜21、クリティカルは 6d6 + 3 = 9〜39
+        let mut max_damage = 0;
+        for seed in 0..200 {
+            let events = resolve_one(action(TEST_FIGHTER_ID, TEST_POWER_SLASH_SKILL_ID), seed);
+            if damaged_units(&events).is_empty() || texts(&events).contains(&"クリティカルヒット！")
+            {
+                continue;
+            }
+            let damage = total_damage(&events);
+            assert!((6..=21).contains(&damage), "seed={seed}: {damage}");
+            max_damage = max_damage.max(damage);
+        }
+        // 1d6 のままなら最大でも 9
+        assert!(max_damage > 9);
     }
 }

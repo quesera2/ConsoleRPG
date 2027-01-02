@@ -7,7 +7,7 @@ use crate::game::dice::D6;
 use crate::game::enemies::{Enemy, EnemyGroup, EnemyGroupId, EnemyId, EnemyType};
 use crate::game::party::{PartyData, PartyMemberId};
 use crate::game::skill::{
-    AttackMethod, AttackType, Check, Cost, DamageKind, EffectKind, EffectTrigger, GUARD_SKILL_ID,
+    AttackType, BaseDamage, Check, Cost, DamageKind, EffectKind, EffectTrigger, GUARD_SKILL_ID,
     NORMAL_ATTACK_SKILL_ID, Power, ResistEffect, Skill, SkillActivation, SkillEffect, SkillId,
     TargetScope,
 };
@@ -24,17 +24,17 @@ pub(crate) const TEST_FIGHTER_ID: PartyMemberId = PartyMemberId(1);
 /// テスト魔法使い（2人目のメンバー、テスト用の呪文をすべて覚えている）
 pub(crate) const TEST_MAGE_ID: PartyMemberId = PartyMemberId(2);
 
-const TEST_WEAPON: Weapon = Weapon {
-    name: "テスト武器",
-    attack_method: AttackMethod {
-        power: Power {
+fn test_weapon() -> Weapon {
+    Weapon {
+        name: "テスト武器",
+        powers: vec![Power {
             flat: 0,
             dice: D6,
             count: 1,
             element: Some(DamageKind::Slash),
-        },
-    },
-};
+        }],
+    }
+}
 
 /// 修正値がすべて 0 になる能力値。特徴を付けたい能力だけを上書きして使う
 const AVERAGE_STATUS: Status = Status {
@@ -60,7 +60,7 @@ fn test_party_data() -> Vec<PartyData> {
                 ..AVERAGE_STATUS
             },
             learned_spells: BTreeSet::from([TEST_HEAL_SPELL_ID]),
-            weapon: TEST_WEAPON,
+            weapon: test_weapon(),
         },
         PartyData {
             id: TEST_MAGE_ID,
@@ -82,7 +82,7 @@ fn test_party_data() -> Vec<PartyData> {
                 TEST_WEAPON_BOOST_SPELL_ID,
                 TEST_MAGIC_BOOST_SPELL_ID,
             ]),
-            weapon: TEST_WEAPON,
+            weapon: test_weapon(),
         },
     ]
 }
@@ -114,6 +114,10 @@ pub(crate) const TEST_QUICK_HEAL_SPELL_ID: SkillId = SkillId(110);
 pub(crate) const TEST_TWO_ACTIVATIONS_SKILL_ID: SkillId = SkillId(111);
 /// ターンの最初に敵ひとりを攻撃し、自分の番は回ってこない呪文（2d6、MP 5）
 pub(crate) const TEST_PREEMPTIVE_SPELL_ID: SkillId = SkillId(112);
+/// 武器の攻撃に炎 10 を足す技（MP 5）
+pub(crate) const TEST_FLAME_SLASH_SKILL_ID: SkillId = SkillId(113);
+/// 武器のダイスを 2 個増やして攻撃する技（MP 5）
+pub(crate) const TEST_POWER_SLASH_SKILL_ID: SkillId = SkillId(114);
 
 fn test_skills() -> Vec<Skill> {
     let attack_spell_effect = always(
@@ -122,14 +126,27 @@ fn test_skills() -> Vec<Skill> {
         }),
         EffectKind::Damage {
             attack_type: AttackType::Magic,
-            power: Power {
-                flat: 0,
-                dice: D6,
-                count: 2,
-                element: Some(DamageKind::Fire),
+            base_damage: BaseDamage::Fixed {
+                power: Power {
+                    flat: 0,
+                    dice: D6,
+                    count: 2,
+                    element: Some(DamageKind::Fire),
+                },
             },
+            extra: vec![],
         },
     );
+    let weapon_effect = |extra_dice: u32, extra: Vec<Power>| {
+        always(
+            Some(Check::AttackRoll),
+            EffectKind::Damage {
+                attack_type: AttackType::Weapon,
+                base_damage: BaseDamage::Weapon { extra_dice },
+                extra,
+            },
+        )
+    };
     let heal_effect = always(
         None,
         EffectKind::Heal {
@@ -153,7 +170,7 @@ fn test_skills() -> Vec<Skill> {
             setup: None,
             main: Some(SkillActivation {
                 message_format: Some("{actor_name}のテストこうげき！".to_string()),
-                effects: vec![always(Some(Check::AttackRoll), EffectKind::AttackMethod)],
+                effects: vec![weapon_effect(0, vec![])],
             }),
         },
         Skill {
@@ -179,7 +196,7 @@ fn test_skills() -> Vec<Skill> {
             target: TargetScope::SingleAlly,
             setup: Some(SkillActivation {
                 message_format: Some("{actor_name}は{skill_name}をとなえた！".to_string()),
-                effects: vec![heal_effect],
+                effects: vec![heal_effect.clone()],
             }),
             main: None,
         },
@@ -191,7 +208,7 @@ fn test_skills() -> Vec<Skill> {
             target: TargetScope::SingleOpponent,
             setup: Some(SkillActivation {
                 message_format: Some("{actor_name}は{skill_name}をとなえた！".to_string()),
-                effects: vec![attack_spell_effect],
+                effects: vec![attack_spell_effect.clone()],
             }),
             main: None,
         },
@@ -207,7 +224,7 @@ fn test_skills() -> Vec<Skill> {
             }),
             main: Some(SkillActivation {
                 message_format: Some("{actor_name}の{skill_name}！".to_string()),
-                effects: vec![heal_effect],
+                effects: vec![heal_effect.clone()],
             }),
         },
         test_spell(
@@ -215,21 +232,21 @@ fn test_skills() -> Vec<Skill> {
             "テスト単体攻撃",
             5,
             TargetScope::SingleOpponent,
-            vec![attack_spell_effect],
+            vec![attack_spell_effect.clone()],
         ),
         test_spell(
             TEST_GROUP_ATTACK_SPELL_ID,
             "テストグループ攻撃",
             10,
             TargetScope::OpponentGroup,
-            vec![attack_spell_effect],
+            vec![attack_spell_effect.clone()],
         ),
         test_spell(
             TEST_HEAL_SPELL_ID,
             "テスト回復",
             5,
             TargetScope::SingleAlly,
-            vec![heal_effect],
+            vec![heal_effect.clone()],
         ),
         test_spell(
             TEST_REDUCTION_SPELL_ID,
@@ -257,7 +274,10 @@ fn test_skills() -> Vec<Skill> {
             "テスト回復と軽減",
             5,
             TargetScope::SingleAlly,
-            vec![heal_effect, condition_effect(TEST_REDUCTION_CONDITION_ID)],
+            vec![
+                heal_effect.clone(),
+                condition_effect(TEST_REDUCTION_CONDITION_ID),
+            ],
         ),
         test_spell(
             TEST_ATTACK_AND_CONDITION_SKILL_ID,
@@ -265,7 +285,7 @@ fn test_skills() -> Vec<Skill> {
             5,
             TargetScope::SingleOpponent,
             vec![
-                always(Some(Check::AttackRoll), EffectKind::AttackMethod),
+                weapon_effect(0, vec![]),
                 SkillEffect {
                     trigger: EffectTrigger::OnFirstSuccess,
                     check: Some(Check::SavingThrow {
@@ -290,6 +310,29 @@ fn test_skills() -> Vec<Skill> {
                     condition_id: TEST_REDUCTION_CONDITION_ID,
                 },
             )],
+        ),
+        // 固定値だけにして、同じシードで比べたときの差をちょうど 10 にする
+        test_spell(
+            TEST_FLAME_SLASH_SKILL_ID,
+            "テスト火炎斬り",
+            5,
+            TargetScope::SingleOpponent,
+            vec![weapon_effect(
+                0,
+                vec![Power {
+                    flat: 10,
+                    dice: D6,
+                    count: 0,
+                    element: Some(DamageKind::Fire),
+                }],
+            )],
+        ),
+        test_spell(
+            TEST_POWER_SLASH_SKILL_ID,
+            "テスト強打",
+            5,
+            TargetScope::SingleOpponent,
+            vec![weapon_effect(2, vec![])],
         ),
     ]
 }

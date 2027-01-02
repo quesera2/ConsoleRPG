@@ -1,8 +1,9 @@
 use crate::game::condition::{ActiveCondition, Condition, ConditionId, ConditionModifier};
 use crate::game::enemies::{Enemy, EnemyGroup, EnemyGroupId, EnemyId};
 use crate::game::party::{PartyData, PartyMember, PartyMemberId};
-use crate::game::skill::{AttackMethod, Cost, Skill, SkillId};
+use crate::game::skill::{Cost, Skill, SkillId};
 use crate::game::status::{Pool, Status, Vitals};
+use crate::game::weapon::Weapon;
 use std::collections::HashMap;
 
 /// 陣営（敵または味方）
@@ -176,14 +177,12 @@ impl World {
         }
     }
 
-    /// 通常攻撃に使う攻撃手段を引く（味方は装備した武器、敵は種族のデータから）
-    pub(super) fn attack_method(&self, unit: GameUnit) -> AttackMethod {
+    /// 使っている武器を引く（味方は装備した武器、敵は種族のデータから）
+    pub(super) fn weapon(&self, unit: GameUnit) -> &Weapon {
         match unit {
-            GameUnit::Party { member_id } => self.master.party_data(member_id).weapon.attack_method,
+            GameUnit::Party { member_id } => &self.master.party_data(member_id).weapon,
             // TODO: ステップ8で MasterData に移す
-            GameUnit::Enemy { enemy_id } => {
-                self.state.enemy(enemy_id).enemy_type.data().attack_method
-            }
+            GameUnit::Enemy { enemy_id } => &self.state.enemy(enemy_id).enemy_type.data().weapon,
         }
     }
 

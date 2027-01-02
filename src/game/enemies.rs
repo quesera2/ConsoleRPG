@@ -1,7 +1,9 @@
 use crate::game::condition::ActiveCondition;
 use crate::game::dice::D6;
-use crate::game::skill::{AttackMethod, DamageKind, Power};
+use crate::game::skill::{DamageKind, Power};
 use crate::game::status::{Pool, Status, Vitals};
+use crate::game::weapon::Weapon;
+use std::sync::LazyLock;
 
 // 敵の見た目。各行の表示幅をそろえておく
 #[rustfmt::skip]
@@ -37,8 +39,8 @@ pub(super) struct EnemyData {
     pub(super) max_hp: u32,
     pub(super) max_mp: u32,
     pub(super) status: Status,
-    /// 通常攻撃に使う攻撃手段（牙や体当たりなど、生まれつきの攻撃）
-    pub(super) attack_method: AttackMethod,
+    /// 生まれつきの武器（牙や体当たりなど）
+    pub(super) weapon: Weapon,
     pub(super) art: EnemyArt,
 }
 
@@ -46,7 +48,8 @@ pub(crate) struct EnemyArt {
     pub(crate) lines: &'static [&'static str],
 }
 
-const SLIME: EnemyData = EnemyData {
+// `Vec` は `const` の中で作れないので、最初に使うときに1回だけ作る
+static SLIME: LazyLock<EnemyData> = LazyLock::new(|| EnemyData {
     name: "スライム",
     max_hp: 15,
     max_mp: 0,
@@ -58,20 +61,21 @@ const SLIME: EnemyData = EnemyData {
         dexterity: 6,
         wisdom: 2,
     },
-    attack_method: AttackMethod {
-        power: Power {
+    weapon: Weapon {
+        name: "たいあたり",
+        powers: vec![Power {
             flat: 0,
             dice: D6,
             count: 1,
             element: Some(DamageKind::Strike),
-        },
+        }],
     },
     art: EnemyArt { lines: SLIME_ART },
-};
+});
 
 /// テスト専用の敵。命中・回避・抵抗を計算しやすいよう、能力値の修正値はすべて 0 にしている
 #[cfg(test)]
-const TEST_DUMMY: EnemyData = EnemyData {
+static TEST_DUMMY: LazyLock<EnemyData> = LazyLock::new(|| EnemyData {
     name: "テスト敵",
     max_hp: 30,
     max_mp: 0,
@@ -83,17 +87,18 @@ const TEST_DUMMY: EnemyData = EnemyData {
         dexterity: 10,
         wisdom: 10,
     },
-    attack_method: AttackMethod {
+    weapon: Weapon {
+        name: "テスト体当たり",
         // 固定値を足して、軽減しても最低保証の 1 にかからないようにする
-        power: Power {
+        powers: vec![Power {
             flat: 5,
             dice: D6,
             count: 1,
             element: Some(DamageKind::Strike),
-        },
+        }],
     },
     art: EnemyArt { lines: &[] },
-};
+});
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EnemyType {

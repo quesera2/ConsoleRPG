@@ -126,10 +126,9 @@ pub(super) fn attack<T: Rng>(
     attack_type: AttackType,
     check_result: CheckResult,
     actor_status: Status,
-    target_status: Status,
     actor_modifiers: &[ConditionModifier],
     target_modifiers: &[ConditionModifier],
-    power: Power,
+    powers: &[Power],
     rng: &mut T,
 ) -> u32 {
     let (is_critical, resist_effect) = match check_result {
@@ -142,10 +141,9 @@ pub(super) fn attack<T: Rng>(
         AttackType::Weapon => weapon_damage(
             is_critical,
             actor_status,
-            target_status,
             actor_modifiers,
             target_modifiers,
-            power,
+            powers,
             rng,
         ),
         AttackType::Magic => spell_damage(
@@ -153,7 +151,7 @@ pub(super) fn attack<T: Rng>(
             actor_status,
             actor_modifiers,
             target_modifiers,
-            power,
+            powers,
             rng,
         ),
         AttackType::All => unreachable!("攻撃種別として物理・魔法両方受け取らない"),
@@ -168,23 +166,13 @@ pub(super) fn heal<T: Rng>(power: Power, rng: &mut T) -> u32 {
 fn weapon_damage<T: Rng>(
     is_critical: bool,
     actor_status: Status,
-    target_status: Status,
     actor_modifiers: &[ConditionModifier],
     target_modifiers: &[ConditionModifier],
-    power: Power,
+    powers: &[Power],
     rng: &mut T,
 ) -> u32 {
-    let roll = if is_critical {
-        power.roll_critical(rng)
-    } else {
-        power.roll(rng)
-    };
-    let attack_bonus = actor_status.attack_bonus();
-    let damage_reduction = target_status.damage_reduction();
-    let base_damage = (roll + attack_bonus.0 - damage_reduction.0).max(0);
-
     DamageResult::new(AttackType::Weapon)
-        .apply_base_damage(power.element, base_damage)
+        .apply_base_damage(powers, is_critical, actor_status.attack_bonus().0, rng)
         .apply_actor_modifiers(actor_modifiers, rng)
         .apply_target_modifiers(target_modifiers, rng)
         .compute_damage(1)
@@ -195,12 +183,11 @@ fn spell_damage<T: Rng>(
     actor_status: Status,
     actor_modifiers: &[ConditionModifier],
     target_modifiers: &[ConditionModifier],
-    power: Power,
+    powers: &[Power],
     rng: &mut T,
 ) -> u32 {
-    let base_damage = power.roll(rng).max(0);
     DamageResult::new(AttackType::Magic)
-        .apply_base_damage(power.element, base_damage)
+        .apply_base_damage(powers, false, 0, rng)
         .apply_actor_modifiers(actor_modifiers, rng)
         .apply_target_modifiers(target_modifiers, rng)
         .apply_resisted(resist_effect)
@@ -237,8 +224,25 @@ impl DamageResult {
     }
 
     /// 武器・呪文の攻撃そのもののダメージを適用する
-    fn apply_base_damage(&mut self, element: Option<DamageKind>, amount: i32) -> &mut Self {
-        self.add_damage(element, amount);
+    fn apply_base_damage<T: Rng>(
+        &mut self,
+        powers: &[Power],
+        is_critical: bool,
+        attack_bonus: i32,
+        rng: &mut T,
+    ) -> &mut Self {
+        for power in powers {
+            let amount = if is_critical {
+                power.roll_critical(rng)
+            } else {
+                power.roll(rng)
+            };
+            self.add_damage(power.element, amount);
+        }
+        // 能力による追加ダメージは最初の攻撃属性に加算する
+        if let Some(first) = powers.first() {
+            self.add_damage(first.element, attack_bonus);
+        }
         self
     }
 
@@ -378,9 +382,6 @@ struct SpellcastingBonus(i32);
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 struct AttackBonus(i32);
 
-#[derive(Clone, Copy, Eq, PartialEq, Debug)]
-struct DamageReduction(i32);
-
 /// 能力値から判定に使う値を算出する
 impl Status {
     fn initiative_bonus(&self) -> InitiativeBonus {
@@ -397,10 +398,6 @@ impl Status {
 
     fn attack_bonus(&self) -> AttackBonus {
         AttackBonus(Self::modifier(self.strength))
-    }
-
-    fn damage_reduction(&self) -> DamageReduction {
-        DamageReduction(Self::modifier(self.vitality).div_euclid(2).max(0))
     }
 
     fn spellcasting_bonus(&self) -> SpellcastingBonus {
@@ -472,18 +469,17 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, CheckResult, DamageReduction, DamageResult, Dodge, HitBonus, InitiativeRoll,
-        SpellResistance, SpellcastingBonus, attack, attack_roll, check_roll, heal, initiative,
-        saving_throw,
+        AttackBonus, CheckResult, DamageResult, Dodge, HitBonus, InitiativeRoll, SpellResistance,
+        SpellcastingBonus, attack, attack_roll, check_roll, heal, initiative, saving_throw,
     };
     use std::cmp::Ordering;
 
-    /// 判定に使う4つ以外は平均（10）にしたステータス
-    fn status(strength: i32, dexterity: i32, agility: i32, vitality: i32) -> Status {
+    /// 武器の攻撃に使う3つ以外は平均（10）にしたステータス
+    fn status(strength: i32, dexterity: i32, agility: i32) -> Status {
         Status {
             strength,
             agility,
-            vitality,
+            vitality: 10,
             intelligence: 10,
             dexterity,
             wisdom: 10,
@@ -500,14 +496,14 @@ mod tests {
         }
     }
 
-    /// ゆうしゃ相当（命中 +2、回避 4、ダメージ +3、軽減 0）
+    /// ゆうしゃ相当（命中 +2、回避 4、ダメージ +3）
     fn hero() -> Status {
-        status(16, 14, 11, 12)
+        status(16, 14, 11)
     }
 
-    /// スライム相当（命中 -2、回避 1、ダメージ +1、軽減 0）
+    /// スライム相当（命中 -2、回避 1、ダメージ +1）
     fn slime() -> Status {
-        status(12, 6, 4, 11)
+        status(12, 6, 4)
     }
 
     #[test]
@@ -611,76 +607,53 @@ mod tests {
         assert_eq!(slime().attack_bonus(), AttackBonus(1));
     }
 
-    #[test]
-    fn damage_reduction_is_half_of_vitality_modifier() {
-        // VIT 14 → +2 → 1
-        assert_eq!(
-            status(10, 10, 10, 14).damage_reduction(),
-            DamageReduction(1)
-        );
-        // VIT 12 → +1 → 0（半分にすると切り捨てで 0）
-        assert_eq!(hero().damage_reduction(), DamageReduction(0));
-        // VIT 18 → +4 → 2
-        assert_eq!(
-            status(10, 10, 10, 18).damage_reduction(),
-            DamageReduction(2)
-        );
-    }
-
-    #[test]
-    fn damage_reduction_is_not_negative_for_low_vitality() {
-        // VIT 9 → -1 → -1（マイナス方向に切り捨て）→ 最低 0
-        assert_eq!(status(10, 10, 10, 9).damage_reduction(), DamageReduction(0));
-        // VIT 1 → -5 → -3 → 最低 0
-        assert_eq!(status(10, 10, 10, 1).damage_reduction(), DamageReduction(0));
+    /// 固定値だけの威力
+    fn flat_power(flat: i32, element: DamageKind) -> Power {
+        Power {
+            flat,
+            dice: D6,
+            count: 0,
+            element: Some(element),
+        }
     }
 
     /// 威力が固定値 `flat` だけの武器（斬）が命中したときのダメージ
     fn flat_weapon_attack(
         flat: i32,
         actor_status: Status,
-        target_status: Status,
         actor_modifiers: &[ConditionModifier],
     ) -> u32 {
         attack(
             AttackType::Weapon,
             CheckResult::Hit,
             actor_status,
-            target_status,
             actor_modifiers,
             &[],
-            Power {
-                flat,
-                count: 0,
-                ..power_1d6()
-            },
+            &[flat_power(flat, DamageKind::Slash)],
             &mut StdRng::seed_from_u64(0),
         )
     }
 
     #[test]
-    fn weapon_attack_adds_strength_and_subtracts_reduction() {
+    fn weapon_attack_adds_strength() {
         // 4 + 3（STR 16）= 7
-        assert_eq!(flat_weapon_attack(4, hero(), slime(), &[]), 7);
-        // 4 + 3 − 2（VIT 18）= 5
-        let tough = status(10, 10, 10, 18);
-        assert_eq!(flat_weapon_attack(4, hero(), tough, &[]), 5);
+        assert_eq!(flat_weapon_attack(4, hero(), &[]), 7);
     }
 
     #[test]
     fn weapon_attack_deals_at_least_one() {
         // 1 − 5（STR 1）= −4 → 最低保証の 1
-        let weak = status(1, 10, 10, 10);
-        assert_eq!(flat_weapon_attack(1, weak, slime(), &[]), 1);
+        let weak = status(1, 10, 10);
+        assert_eq!(flat_weapon_attack(1, weak, &[]), 1);
     }
 
     #[test]
     fn negative_weapon_damage_does_not_reduce_extra_damage() {
         // 武器そのもののダメージは 1 − 5 = −4 → 0 で、追加の聖 3 はそのまま通って 3
         // 0 で止めないと −4 + 3 = −1 → 最低保証の 1 になる
-        let weak = status(1, 10, 10, 10);
+        let weak = status(1, 10, 10);
         let extra = [extra_damage(AttackType::Weapon, 3)];
-        assert_eq!(flat_weapon_attack(1, weak, slime(), &extra), 3);
+        assert_eq!(flat_weapon_attack(1, weak, &extra), 3);
     }
 
     #[test]
@@ -691,14 +664,62 @@ mod tests {
                 attack_type,
                 CheckResult::Miss,
                 hero(),
-                slime(),
                 &[extra_damage(AttackType::All, 3)],
                 &[],
-                power_1d6(),
+                &[power_1d6()],
                 &mut StdRng::seed_from_u64(0),
             );
             assert_eq!(damage, 0, "{attack_type:?}");
         }
+    }
+
+    // --- 本体と追加の威力 ---
+
+    #[test]
+    fn strength_belongs_to_element_of_first_power() {
+        // 斬 4 + 3（STR 16）= 7 を斬の軽減 7 で消すと、残るのは追加の聖 2 だけ
+        // STR が斬に含まれていないと、軽減されずに残って 5 になる
+        let damage = attack(
+            AttackType::Weapon,
+            CheckResult::Hit,
+            hero(),
+            &[],
+            &[reduction(AttackType::Weapon, Some(DamageKind::Slash), 7)],
+            &[
+                flat_power(4, DamageKind::Slash),
+                flat_power(2, DamageKind::Holy),
+            ],
+            &mut StdRng::seed_from_u64(0),
+        );
+        assert_eq!(damage, 2);
+    }
+
+    #[test]
+    fn critical_doubles_dice_of_every_power() {
+        // 斬を軽減で消して、追加の聖 1d6 だけを見る。クリティカルなら 2d6 になる
+        let holy = Power {
+            element: Some(DamageKind::Holy),
+            ..power_1d6()
+        };
+        let target = [reduction(AttackType::Weapon, Some(DamageKind::Slash), 1000)];
+        let max_damage = |check_result| {
+            let mut rng = StdRng::seed_from_u64(0);
+            (0..1000)
+                .map(|_| {
+                    attack(
+                        AttackType::Weapon,
+                        check_result,
+                        hero(),
+                        &[],
+                        &target,
+                        &[power_1d6(), holy],
+                        &mut rng,
+                    )
+                })
+                .max()
+        };
+        assert_eq!(max_damage(CheckResult::Hit), Some(6));
+        assert_eq!(max_damage(CheckResult::CriticalHit), Some(12));
     }
 
     // --- 属性ごとの足し引き ---
@@ -825,7 +846,7 @@ mod tests {
     ) -> u32 {
         let mut rng = StdRng::seed_from_u64(0);
         DamageResult::new(attack_type)
-            .apply_base_damage(Some(DamageKind::Slash), damage)
+            .apply_base_damage(&[flat_power(damage, DamageKind::Slash)], false, 0, &mut rng)
             .apply_actor_modifiers(actor_modifiers, &mut rng)
             .apply_target_modifiers(target_modifiers, &mut rng)
             .compute_damage(0)
@@ -891,7 +912,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
             let damage = DamageResult::new(AttackType::Weapon)
-                .apply_base_damage(Some(DamageKind::Slash), 10)
+                .apply_base_damage(&[flat_power(10, DamageKind::Slash)], false, 0, &mut rng)
                 .apply_target_modifiers(&[modifier], &mut rng)
                 .compute_damage(0);
             assert!((2..=7).contains(&damage));
@@ -899,17 +920,16 @@ mod tests {
     }
 
     #[test]
-    fn extra_damage_dice_are_not_doubled_by_critical() {
-        // 武器は 2d6 + 3 = 5〜15 に増えるが、追加は 1d6 のまま。同じシードの差が 1〜6 になる
+    fn condition_extra_damage_dice_are_not_doubled_by_critical() {
+        // 武器は 2d6 + 3 = 5〜15 に増えるが、状態異常の追加は 1d6 のまま。同じシードの差が 1〜6 になる
         let critical = |actor_modifiers: &[ConditionModifier], seed| {
             attack(
                 AttackType::Weapon,
                 CheckResult::CriticalHit,
                 hero(),
-                slime(),
                 actor_modifiers,
                 &[],
-                power_1d6(),
+                &[power_1d6()],
                 &mut StdRng::seed_from_u64(seed),
             )
         };
@@ -970,10 +990,9 @@ mod tests {
                     AttackType::Weapon,
                     check_result,
                     hero(),
-                    slime(),
                     &[],
                     &[],
-                    power,
+                    &[power],
                     &mut rng,
                 );
                 assert!(expected.contains(&damage), "{check_result:?}: {damage}");
@@ -1060,7 +1079,7 @@ mod tests {
         Status {
             intelligence,
             wisdom,
-            ..status(10, 10, 10, 10)
+            ..status(10, 10, 10)
         }
     }
 
@@ -1173,14 +1192,9 @@ mod tests {
             AttackType::Magic,
             check_result,
             mind(10, 10),
-            mind(10, 10),
             actor_modifiers,
             target_modifiers,
-            Power {
-                flat,
-                count: 0,
-                ..power_2d6()
-            },
+            &[flat_power(flat, DamageKind::Slash)],
             &mut StdRng::seed_from_u64(0),
         )
     }
@@ -1248,8 +1262,7 @@ mod tests {
 
     #[test]
     fn spell_attack_damage_stays_within_range() {
-        // 2d6：効けば 2〜12、抵抗されれば半分の 1〜6。VIT による軽減はかからない
-        let target = status(10, 10, 10, 18);
+        // 2d6：効けば 2〜12、抵抗されれば半分の 1〜6
         let cases = [(CheckResult::Hit, 2..=12), (HALVED, 1..=6)];
         let mut rng = StdRng::seed_from_u64(0);
         for (check_result, expected) in cases {
@@ -1258,10 +1271,9 @@ mod tests {
                     AttackType::Magic,
                     check_result,
                     mind(10, 10),
-                    target,
                     &[],
                     &[],
-                    power_2d6(),
+                    &[power_2d6()],
                     &mut rng,
                 );
                 assert!(expected.contains(&damage), "{check_result:?}: {damage}");
@@ -1273,7 +1285,7 @@ mod tests {
 
     /// AGI だけを指定したステータス（AGI 10 で判定値 0、2 上がるごとに +1）
     fn agility(agility: i32) -> Status {
-        status(10, 10, agility, 10)
+        status(10, 10, agility)
     }
 
     #[test]

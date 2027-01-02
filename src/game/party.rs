@@ -4,7 +4,7 @@ use crate::game::skill::{
     SkillId, THUNDER_WAVE_SKILL_ID,
 };
 use crate::game::status::{Pool, Status, Vitals};
-use crate::game::weapon::{LONG_SWORD, QUARTERSTAFF, Weapon};
+use crate::game::weapon::{Weapon, long_sword, quarterstaff};
 use std::collections::BTreeSet;
 
 pub(crate) fn create_party_data() -> Vec<PartyData> {
@@ -25,7 +25,7 @@ pub(crate) fn create_party_data() -> Vec<PartyData> {
                 wisdom: 9,
             },
             learned_spells: BTreeSet::from([CURE_WOUNDS_SKILL_ID]),
-            weapon: LONG_SWORD,
+            weapon: long_sword(),
         },
         PartyData {
             id: PartyMemberId(2),
@@ -49,7 +49,7 @@ pub(crate) fn create_party_data() -> Vec<PartyData> {
                 BLESSED_ARMOR_SKILL_ID,
                 HOLY_WEAPON_SKILL_ID,
             ]),
-            weapon: QUARTERSTAFF,
+            weapon: quarterstaff(),
         },
     ]
 }

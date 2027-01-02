@@ -35,7 +35,11 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                 effects: vec![SkillEffect {
                     trigger: EffectTrigger::Always,
                     check: Some(Check::AttackRoll),
-                    kind: EffectKind::AttackMethod,
+                    kind: EffectKind::Damage {
+                        attack_type: AttackType::Weapon,
+                        base_damage: BaseDamage::Weapon { extra_dice: 0 },
+                        extra: vec![],
+                    },
                 }],
                 message_format: Some(format!("{FORMAT_ACTOR_NAME}のこうげき！")),
             }),
@@ -76,12 +80,15 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     }),
                     kind: EffectKind::Damage {
                         attack_type: AttackType::Magic,
-                        power: Power {
-                            flat: 0,
-                            dice: D6,
-                            count: 2,
-                            element: Some(DamageKind::Fire),
+                        base_damage: BaseDamage::Fixed {
+                            power: Power {
+                                flat: 0,
+                                dice: D6,
+                                count: 2,
+                                element: Some(DamageKind::Fire),
+                            },
                         },
+                        extra: vec![],
                     },
                 }],
                 message_format: Some(format!(
@@ -104,12 +111,15 @@ pub(crate) fn create_skills() -> Vec<Skill> {
                     }),
                     kind: EffectKind::Damage {
                         attack_type: AttackType::Magic,
-                        power: Power {
-                            flat: 0,
-                            dice: D6,
-                            count: 2,
-                            element: Some(DamageKind::Lightning),
+                        base_damage: BaseDamage::Fixed {
+                            power: Power {
+                                flat: 0,
+                                dice: D6,
+                                count: 2,
+                                element: Some(DamageKind::Lightning),
+                            },
                         },
+                        extra: vec![],
                     },
                 }],
                 message_format: Some(format!(
@@ -247,14 +257,6 @@ pub(super) struct Power {
     pub(super) element: Option<DamageKind>,
 }
 
-/// 攻撃手段
-///
-/// 味方は装備した武器から、敵は種族のデータから得る
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub(super) struct AttackMethod {
-    pub(super) power: Power,
-}
-
 /// スキルが発動する条件
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) enum EffectTrigger {
@@ -264,7 +266,7 @@ pub(super) enum EffectTrigger {
     OnFirstSuccess,
 }
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug)]
 pub(super) struct SkillEffect {
     /// 発動条件
     pub(super) trigger: EffectTrigger,
@@ -286,19 +288,29 @@ pub(super) enum AttackType {
 }
 
 /// スキル効果の種別
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum EffectKind {
-    /// 攻撃手段に依存した攻撃
-    AttackMethod,
     /// スキル固定ダメージ攻撃
     Damage {
+        /// 攻撃種別
         attack_type: AttackType,
-        power: Power,
+        /// 基礎ダメージ
+        base_damage: BaseDamage,
+        /// 追加ダメージ
+        extra: Vec<Power>,
     },
     /// 回復
     Heal { power: Power },
     /// 状態異常
     Condition { condition_id: ConditionId },
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(super) enum BaseDamage {
+    /// 武器攻撃力を参照、追加でダイスを振る場合は `extra_dice` に足す
+    Weapon { extra_dice: u32 },
+    /// 固定ダメージ
+    Fixed { power: Power },
 }
 
 /// 消費コスト
