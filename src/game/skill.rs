@@ -2,7 +2,6 @@ use crate::game::condition::{
     BLESSED_ARMOR_CONDITION_ID, ConditionId, GUARD_CONDITION_ID, HOLY_WEAPON_CONDITION_ID,
 };
 use crate::game::dice::{D6, Dice};
-use crate::game::skill::Check::AttackRoll;
 
 /// 通常攻撃のスキル ID
 pub(crate) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
@@ -35,7 +34,7 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             main: Some(SkillActivation {
                 effects: vec![SkillEffect {
                     trigger: EffectTrigger::Always,
-                    check: Some(AttackRoll),
+                    check: Some(Check::AttackRoll),
                     kind: EffectKind::AttackMethod,
                 }],
                 message_format: Some(format!("{FORMAT_ACTOR_NAME}のこうげき！")),

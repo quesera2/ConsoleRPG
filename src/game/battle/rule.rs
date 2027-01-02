@@ -90,13 +90,13 @@ pub(super) fn check_roll<T: Rng>(
 ) -> CheckResult {
     match check {
         Some(Check::AttackRoll) => {
-            // 攻撃判定
+            // 命中判定
             let hit_bonus = actor_status.hit_bonus();
             let dodge = target_status.dodge();
             let fumble_threshold = 1;
             let critical_threshold = 20;
             attack_roll(
-                D20.roll_times(rng, 1),
+                D20.roll(rng),
                 hit_bonus,
                 dodge,
                 fumble_threshold,
@@ -108,7 +108,7 @@ pub(super) fn check_roll<T: Rng>(
             let spellcasting_bonus = actor_status.spellcasting_bonus();
             let spell_resistance = target_status.spell_resistance();
             saving_throw(
-                D20.roll_times(rng, 1),
+                D20.roll(rng),
                 on_resist,
                 spellcasting_bonus,
                 spell_resistance,
@@ -118,8 +118,9 @@ pub(super) fn check_roll<T: Rng>(
     }
 }
 
-/// 攻撃判定を行い、結果をダメージとともに返却する
+/// ダメージ算出を行う
 ///
+/// `check_result` は前段の攻撃判定の結果
 /// `actor_modifiers` / `target_modifiers` は、攻撃する側・される側にかかっている状態の補正
 pub(super) fn attack<T: Rng>(
     attack_type: AttackType,
@@ -159,15 +160,9 @@ pub(super) fn attack<T: Rng>(
     }
 }
 
-pub(super) struct HealResult {
-    pub(super) amount: u32,
-}
-
 /// 回復結果を返却する
-pub(super) fn heal<T: Rng>(power: Power, rng: &mut T) -> HealResult {
-    HealResult {
-        amount: power.roll(rng).max(1).unsigned_abs(),
-    }
+pub(super) fn heal<T: Rng>(power: Power, rng: &mut T) -> u32 {
+    power.roll(rng).max(1).unsigned_abs()
 }
 
 fn weapon_damage<T: Rng>(
@@ -433,7 +428,7 @@ pub(super) enum CheckResult {
     CriticalHit,
 }
 
-/// 攻撃判定ロール、`roll` は 2d6 の出目の合計
+/// 攻撃判定ロール、`roll` は 1d20 の出目の合計
 fn attack_roll(
     roll: i32,
     hit_bonus: HitBonus,
@@ -452,7 +447,7 @@ fn attack_roll(
     }
 }
 
-/// 魔法行使 ロール、`roll` は 2d6 の出目の合計
+/// 魔法行使 ロール、`roll` は 1d20 の出目の合計
 fn saving_throw(
     roll: i32,
     on_resist: ResistEffect,
@@ -1047,7 +1042,7 @@ mod tests {
         };
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
-            let amount = heal(power, &mut rng).amount;
+            let amount = heal(power, &mut rng);
             assert!((6..=11).contains(&amount), "{amount}");
         }
     }

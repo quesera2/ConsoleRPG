@@ -169,7 +169,7 @@ impl<'a> TurnResolver<'a> {
     /// また、コストが足りず発動できない場合はメッセージを積み、`false` を返す
     #[must_use]
     fn declare_activation(&mut self, action: GameAction, activation: &SkillActivation) -> bool {
-        let skill = self.world.master.skill(action.skill_id);
+        let skill = self.world.skill(action.skill_id);
         let cost = skill.cost;
         let actor_name = self.world.name(action.actor);
         let Some(message) = activation.format_message(&skill.name, &actor_name) else {
@@ -197,7 +197,7 @@ impl<'a> TurnResolver<'a> {
 
     /// 対象を決めて `effects` を発動する
     fn perform_action(&mut self, action: GameAction, effects: &[SkillEffect]) {
-        let scope = self.world.master.skill(action.skill_id).target;
+        let scope = self.world.skill(action.skill_id).target;
 
         // ターゲットを決める
         let target_units = self.find_targets(action);
@@ -342,9 +342,8 @@ impl<'a> TurnResolver<'a> {
 
     /// 回復量判定を行い、結果のメッセージを積む
     fn restore_hp(&mut self, target_unit: GameUnit, power: Power) {
-        let heal_result = heal(power, self.rng);
+        let amount = heal(power, self.rng);
         let name = self.world.name(target_unit);
-        let amount = heal_result.amount;
         let heal_effect = MessageEffect::Heal {
             unit: target_unit,
             amount,
@@ -437,7 +436,7 @@ impl<'a> TurnResolver<'a> {
     /// スキルの選択範囲と `action` の選択範囲の組み合わせから、実際に影響が及ぶ範囲を返す
     #[must_use]
     fn find_targets(&mut self, action: GameAction) -> Vec<GameUnit> {
-        let skill = self.world.master.skill(action.skill_id);
+        let skill = self.world.skill(action.skill_id);
         match (skill.target, action.selection) {
             (TargetScope::Myself, Selection::MySelf) => vec![action.actor],
             (TargetScope::SingleAlly, Selection::PartyMember(member_id)) => {
@@ -1303,6 +1302,24 @@ mod tests {
             .collect();
         let is_resisted = messages.contains(&"テスト敵Ａはていこうした！".to_string());
         (is_resisted, remaining_turns, messages)
+    }
+
+    #[test]
+    fn critical_hit_adds_condition_like_normal_hit() {
+        // 命中判定で状態異常だけを与える技は、出目 20 だとクリティカルになる
+        let mut rng = StdRng::seed_from_u64(0);
+        let mut resolver = TurnResolver::new(test_world(), &mut rng);
+
+        resolver.add_condition(
+            CheckResult::CriticalHit,
+            enemy(0),
+            TEST_REDUCTION_CONDITION_ID,
+        );
+
+        assert_eq!(
+            resolver.world.state.conditions(enemy(0)),
+            &[ActiveCondition::new(TEST_REDUCTION_CONDITION_ID, 3)]
+        );
     }
 
     #[test]

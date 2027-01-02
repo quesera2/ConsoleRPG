@@ -159,7 +159,10 @@ impl World {
 
     /// `skill_id` に対応する `Skill` を返す
     pub(crate) fn skill(&self, skill_id: SkillId) -> &Skill {
-        self.master.skill(skill_id)
+        self.master
+            .skill_data
+            .get(&skill_id)
+            .expect("マスターとして登録したスキルを指定するため、必ず存在する。")
     }
 
     /// スキルが使用可能かどうか判定する
@@ -214,12 +217,6 @@ impl MasterData {
             .iter()
             .find(|d| d.id == member_id)
             .expect("生成したパーティーメンバーを指定するため、必ず存在する")
-    }
-
-    pub(super) fn skill(&self, skill_id: SkillId) -> &Skill {
-        self.skill_data
-            .get(&skill_id)
-            .expect("マスターとして登録したスキルを指定するため、必ず存在する。")
     }
 
     pub(super) fn condition(&self, condition_id: ConditionId) -> &Condition {
