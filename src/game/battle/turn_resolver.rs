@@ -365,13 +365,12 @@ impl<'a> TurnResolver<'a> {
         let condition = self.world.master.condition(condition_id);
         let remaining_turns = match check_result {
             CheckResult::Miss => 0,
-            CheckResult::Hit => condition.duration,
+            CheckResult::Hit | CheckResult::CriticalHit => condition.duration,
             CheckResult::Resist(resist_effect) => match resist_effect {
                 ResistEffect::Halve => condition.duration / 2,
                 ResistEffect::Shorten(turn) => condition.duration.saturating_sub(turn),
                 ResistEffect::Negate => 0,
             },
-            CheckResult::CriticalHit => unreachable!("状態異常魔法はクリティカルヒットしない"),
         };
         // すでにかかっているかをチェック
         let current_remaining_turns = self
