@@ -44,7 +44,7 @@ pub(crate) fn resolve_turn(
     let mut resolver = TurnResolver::new(world.clone(), rng);
 
     // セットアッププロセス
-    let party_main_actions = resolver.setup_process(party_game_actions);
+    resolver.setup_process(party_game_actions);
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
@@ -59,8 +59,9 @@ pub(crate) fn resolve_turn(
 
     // イニシアチブプロセス
     let actions: Vec<GameAction> = resolver.initiative_process(
-        party_main_actions
-            .into_iter()
+        party_game_actions
+            .iter()
+            .copied()
             .chain(enemies_actions)
             .collect(),
     );
@@ -119,8 +120,8 @@ mod tests {
     use crate::game::skill::{Cost, GUARD_SKILL_ID};
     use crate::game::test_data::{
         TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID, TEST_GUARD_CONDITION_ID, TEST_MAGE_ID,
-        TEST_QUICK_HEAL_SPELL_ID, TEST_REDUCTION_CONDITION_ID, TEST_TWO_ACTIVATIONS_SKILL_ID,
-        test_world,
+        TEST_PREEMPTIVE_SPELL_ID, TEST_QUICK_HEAL_SPELL_ID, TEST_REDUCTION_CONDITION_ID,
+        TEST_TWO_ACTIVATIONS_SKILL_ID, test_world,
     };
     use rand::SeedableRng;
 
@@ -450,7 +451,53 @@ mod tests {
                 [MessageEffect::PayCost { .. }, MessageEffect::Heal { .. }]
             ));
             assert_eq!(mage_texts(&events), vec![message], "seed={seed}");
+
+            // 回ってこない番のために画面を消して、最後に空の画面が残ることはない
+            let last_shown = events
+                .iter()
+                .rfind(|e| !matches!(e, BattleEvent::Effect { .. }));
+            assert!(
+                matches!(last_shown, Some(BattleEvent::Message { .. })),
+                "seed={seed}"
+            );
         }
+    }
+
+    #[test]
+    fn nobody_acts_after_battle_is_finished_in_setup() {
+        // 残り1体の HP を 1 にして、先制攻撃で必ず決着させる
+        let mut world = test_world();
+        for id in [1, 2] {
+            world.state.apply(MessageEffect::Defeat {
+                unit: EnemyId(id).into(),
+            });
+        }
+        world.state.apply(MessageEffect::Damage {
+            unit: EnemyId(0).into(),
+            amount: 29,
+        });
+        let action = |actor: PartyMemberId, skill_id| GameAction {
+            actor: actor.into(),
+            skill_id,
+            selection: Selection::EnemyGroup(EnemyGroupId(0)),
+        };
+
+        let events = resolve_turn(
+            &world,
+            &[
+                action(TEST_MAGE_ID, TEST_PREEMPTIVE_SPELL_ID),
+                action(TEST_FIGHTER_ID, NORMAL_ATTACK_SKILL_ID),
+            ],
+            &mut StdRng::seed_from_u64(0),
+        );
+
+        // 倒したところで終わり、テスト戦士は狙う相手がいないので動かない
+        assert_eq!(
+            texts(&events).last(),
+            Some(&"テスト敵Ａをやっつけた。"),
+            "{:?}",
+            texts(&events)
+        );
     }
 
     #[test]

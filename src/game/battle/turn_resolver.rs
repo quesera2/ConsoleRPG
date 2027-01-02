@@ -4,8 +4,8 @@ use crate::game::condition::{ActiveCondition, ConditionId};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
 use crate::game::skill::{
-    AttackType, Cost, EffectKind, EffectTrigger, Power, ResistEffect, SkillActivation, SkillEffect,
-    TargetScope,
+    AttackType, Cost, EffectKind, EffectTrigger, Power, ResistEffect, Skill, SkillActivation,
+    SkillEffect, TargetScope,
 };
 use crate::game::status::Status;
 use crate::game::world::{GameUnit, MessageEffect, Side, World};
@@ -49,25 +49,8 @@ impl<'a> TurnResolver<'a> {
     }
 
     /// セットアッププロセス
-    #[must_use]
-    pub(super) fn setup_process(&mut self, game_actions: &[GameAction]) -> Vec<GameAction> {
-        let mut main_actions = vec![];
-        for action in game_actions {
-            let skill = self.world.master.skill(action.skill_id);
-            let has_main = skill.main.is_some();
-
-            if let Some(activation) = skill.setup.clone() {
-                if self.has_events() {
-                    self.push_clear_all_event();
-                }
-                self.activate(*action, &activation);
-            }
-
-            if has_main {
-                main_actions.push(*action);
-            }
-        }
-        main_actions
+    pub(super) fn setup_process(&mut self, game_actions: &[GameAction]) {
+        self.resolve_actions(game_actions, |skill| skill.setup.as_ref());
     }
 
     /// イニシアチブプロセス
@@ -82,22 +65,12 @@ impl<'a> TurnResolver<'a> {
 
     /// メインプロセス
     pub(super) fn main_process(&mut self, game_actions: &[GameAction]) {
-        for action in game_actions {
-            // 倒れたキャラの行動は飛ばす
-            if self.world.state.is_dead(action.actor) {
-                continue;
-            }
-
-            if self.has_events() {
-                self.push_clear_all_event();
-            }
-
-            self.resolve_action(*action);
-
-            if self.is_battle_finished() {
-                break;
-            }
+        // セットアッププロセスで終了している場合があるのでチェックを入れる
+        if self.is_battle_finished() {
+            return;
         }
+
+        self.resolve_actions(game_actions, |skill| skill.main.as_ref());
     }
 
     /// クリンナッププロセス
@@ -155,16 +128,36 @@ impl<'a> TurnResolver<'a> {
         check_battle_result(&self.world).is_some()
     }
 
-    /// 自分の番の行動（スキルの `main`）を実行する
-    fn resolve_action(&mut self, action: GameAction) {
-        let skill = self.world.master.skill(action.skill_id);
-        if let Some(activation) = skill.main.clone() {
-            self.activate(action, &activation);
+    /// 行動を順に実行する。スキルのどの発動を使うかは `select` で選ぶ
+    fn resolve_actions(
+        &mut self,
+        game_actions: &[GameAction],
+        select: impl Fn(&Skill) -> Option<&SkillActivation>,
+    ) {
+        for action in game_actions {
+            let Some(activation) = select(self.world.skill(action.skill_id)).cloned() else {
+                continue;
+            };
+
+            // 倒れたキャラの行動は飛ばす
+            if self.world.state.is_dead(action.actor) {
+                continue;
+            }
+
+            if self.has_events() {
+                self.push_clear_all_event();
+            }
+
+            self.resolve_action(*action, &activation);
+
+            if self.is_battle_finished() {
+                break;
+            }
         }
     }
 
     /// 宣言してから効果を発動する。コストが足りなければ発動しない
-    fn activate(&mut self, action: GameAction, activation: &SkillActivation) {
+    fn resolve_action(&mut self, action: GameAction, activation: &SkillActivation) {
         if self.declare_activation(action, activation) {
             self.perform_action(action, &activation.effects);
         }
@@ -586,7 +579,7 @@ mod tests {
     fn resolve_in(world: World, action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut resolver = TurnResolver::new(world, &mut rng);
-        resolver.resolve_action(action);
+        resolver.main_process(&[action]);
         resolver.battle_event_queue
     }
 
@@ -1048,11 +1041,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(test_world(), &mut rng);
 
-        resolver.resolve_action(action_to_member(
+        resolver.main_process(&[action_to_member(
             TEST_MAGE_ID,
             TEST_REDUCTION_SPELL_ID,
             TEST_FIGHTER_ID,
-        ));
+        )]);
 
         assert_eq!(
             resolver.world.state.conditions(TEST_FIGHTER_ID.into()),
@@ -1067,11 +1060,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(world, &mut rng);
 
-        resolver.resolve_action(action_to_member(
+        resolver.main_process(&[action_to_member(
             TEST_MAGE_ID,
             TEST_REDUCTION_SPELL_ID,
             TEST_FIGHTER_ID,
-        ));
+        )]);
 
         assert_eq!(
             resolver.world.state.conditions(TEST_FIGHTER_ID.into()),
@@ -1089,11 +1082,11 @@ mod tests {
         };
         let mut cast_rng = StdRng::seed_from_u64(0);
         let mut caster = TurnResolver::new(test_world(), &mut cast_rng);
-        caster.resolve_action(action_to_member(
+        caster.main_process(&[action_to_member(
             TEST_MAGE_ID,
             TEST_REDUCTION_SPELL_ID,
             TEST_FIGHTER_ID,
-        ));
+        )]);
         let reduced_world = caster.world.clone();
 
         for seed in 0..100 {
@@ -1190,11 +1183,11 @@ mod tests {
         // 必ず抵抗されない組み合わせなので、同じシードなら差は追加ダメージの 10 だけになる
         let mut cast_rng = StdRng::seed_from_u64(0);
         let mut caster = TurnResolver::new(test_world(), &mut cast_rng);
-        caster.resolve_action(action_to_member(
+        caster.main_process(&[action_to_member(
             TEST_MAGE_ID,
             TEST_MAGIC_BOOST_SPELL_ID,
             TEST_MAGE_ID,
-        ));
+        )]);
         let boosted_world = caster.world.clone();
 
         for seed in 0..100 {
@@ -1296,7 +1289,7 @@ mod tests {
     fn resolve_shorten_spell(world: World, seed: u64) -> (bool, Vec<u32>, Vec<String>) {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut resolver = TurnResolver::new(world, &mut rng);
-        resolver.resolve_action(action(TEST_FIGHTER_ID, TEST_SHORTEN_SPELL_ID));
+        resolver.main_process(&[action(TEST_FIGHTER_ID, TEST_SHORTEN_SPELL_ID)]);
 
         let messages: Vec<String> = texts(&resolver.battle_event_queue)[1..]
             .iter()

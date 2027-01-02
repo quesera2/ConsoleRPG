@@ -112,6 +112,8 @@ pub(crate) const TEST_SHORTEN_SPELL_ID: SkillId = SkillId(109);
 pub(crate) const TEST_QUICK_HEAL_SPELL_ID: SkillId = SkillId(110);
 /// ターンの最初に宣言なしで [`TEST_REDUCTION_CONDITION_ID`] をかけ、自分の番に回復する技（MP 5）
 pub(crate) const TEST_TWO_ACTIVATIONS_SKILL_ID: SkillId = SkillId(111);
+/// ターンの最初に敵ひとりを攻撃し、自分の番は回ってこない呪文（2d6、MP 5）
+pub(crate) const TEST_PREEMPTIVE_SPELL_ID: SkillId = SkillId(112);
 
 fn test_skills() -> Vec<Skill> {
     let attack_spell_effect = always(
@@ -178,6 +180,18 @@ fn test_skills() -> Vec<Skill> {
             setup: Some(SkillActivation {
                 message_format: Some("{actor_name}は{skill_name}をとなえた！".to_string()),
                 effects: vec![heal_effect],
+            }),
+            main: None,
+        },
+        Skill {
+            id: TEST_PREEMPTIVE_SPELL_ID,
+            name: "テスト先制攻撃".to_string(),
+            description: String::new(),
+            cost: Some(Cost::Mp(5)),
+            target: TargetScope::SingleOpponent,
+            setup: Some(SkillActivation {
+                message_format: Some("{actor_name}は{skill_name}をとなえた！".to_string()),
+                effects: vec![attack_spell_effect],
             }),
             main: None,
         },
