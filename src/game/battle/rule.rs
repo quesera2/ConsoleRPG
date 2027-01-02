@@ -11,6 +11,11 @@ use std::iter::successors;
 /// 敵から狙われる係数、1, 0.6^2, 0.6^2...と減衰する
 const TARGET_RATIO: f64 = 0.6;
 
+/// 回避の基礎値（あげると攻撃が当たりにくくなる）
+const BASE_DODGE: i32 = 4;
+/// 魔法抵抗の基礎値（あげると魔法が抵抗されやすくなる）
+const BASE_SPELL_RESISTANCE: i32 = 6;
+
 /// イニシアチブ判定の結果
 #[derive(Copy, Clone, PartialEq, Eq)]
 struct InitiativeRoll {
@@ -392,7 +397,7 @@ impl Status {
     }
 
     fn dodge(&self) -> Dodge {
-        Dodge(4 + Self::modifier(self.agility))
+        Dodge(BASE_DODGE + Self::modifier(self.agility))
     }
 
     fn attack_bonus(&self) -> AttackBonus {
@@ -408,7 +413,7 @@ impl Status {
     }
 
     fn spell_resistance(&self) -> SpellResistance {
-        SpellResistance(6 + Self::modifier(self.wisdom))
+        SpellResistance(BASE_SPELL_RESISTANCE + Self::modifier(self.wisdom))
     }
 
     /// 修正値を算出
