@@ -1,5 +1,5 @@
 use crate::game::dice::D6;
-use crate::game::skill::{DamageKind, Power};
+use crate::game::skill::{AttackType, DamageKind, Power};
 
 /// ぼうぎょのID
 pub(crate) const GUARD_CONDITION_ID: ConditionId = ConditionId(0);
@@ -17,6 +17,7 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
             id: GUARD_CONDITION_ID,
             name: "ぼうぎょ".to_string(),
             added_message_format: None,
+            reapplied_message_format: None,
             expired_message_format: None,
             modifiers: vec![ConditionModifier::Guard],
             duration: 1,
@@ -25,6 +26,9 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
             id: BLESSED_ARMOR_CONDITION_ID,
             name: "ブレスドアーマー".to_string(),
             added_message_format: Some(format!(
+                "{FORMAT_ACTOR_NAME}のぼうぐがしゅくふくのひかりをおびた！"
+            )),
+            reapplied_message_format: Some(format!(
                 "{FORMAT_ACTOR_NAME}のぼうぐがしゅくふくのひかりをおびた！"
             )),
             expired_message_format: Some(format!(
@@ -45,6 +49,9 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
             id: HOLY_WEAPON_CONDITION_ID,
             name: "ホーリーウエポン".to_string(),
             added_message_format: Some(format!(
+                "{FORMAT_ACTOR_NAME}のぶきがせいなるひかりをおびた！"
+            )),
+            reapplied_message_format: Some(format!(
                 "{FORMAT_ACTOR_NAME}のぶきがせいなるひかりをおびた！"
             )),
             expired_message_format: Some(format!(
@@ -89,6 +96,8 @@ pub(crate) struct Condition {
     pub(super) name: String,
     /// 効果が発生した時のメッセージ
     pub(super) added_message_format: Option<String>,
+    /// 効果が再度発生した時のメッセージ
+    pub(super) reapplied_message_format: Option<String>,
     /// 効果が切れたときのメッセージ
     pub(super) expired_message_format: Option<String>,
     /// 効果一覧
@@ -111,17 +120,13 @@ impl Condition {
                 .replace(FORMAT_CONDITION_NAME, self.name.as_str())
         })
     }
-}
 
-/// 補正の対象になる攻撃の種類
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum AttackType {
-    /// 武器
-    Weapon,
-    /// 魔法
-    Magic,
-    /// すべて
-    All,
+    pub(super) fn format_reapplied_message(&self, actor_name: &str) -> Option<String> {
+        self.reapplied_message_format.as_deref().map(|str| {
+            str.replace(FORMAT_ACTOR_NAME, actor_name)
+                .replace(FORMAT_CONDITION_NAME, self.name.as_str())
+        })
+    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]

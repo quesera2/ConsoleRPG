@@ -1,6 +1,6 @@
 use crate::game::condition::ActiveCondition;
 use crate::game::dice::D6;
-use crate::game::skill::{AttackMethod, Check, DamageKind, Power};
+use crate::game::skill::{AttackMethod, DamageKind, Power};
 use crate::game::status::{Pool, Status, Vitals};
 
 // 敵の見た目。各行の表示幅をそろえておく
@@ -59,7 +59,6 @@ const SLIME: EnemyData = EnemyData {
         wisdom: 2,
     },
     attack_method: AttackMethod {
-        check: Check::AttackRoll,
         power: Power {
             flat: 0,
             dice: D6,
@@ -85,7 +84,6 @@ const TEST_DUMMY: EnemyData = EnemyData {
         wisdom: 10,
     },
     attack_method: AttackMethod {
-        check: Check::AttackRoll,
         // 固定値を足して、軽減しても最低保証の 1 にかからないようにする
         power: Power {
             flat: 5,

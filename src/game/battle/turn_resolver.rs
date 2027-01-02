@@ -1,9 +1,12 @@
-use crate::game::battle::rule::{AttackResult, attack, choose_target, heal, initiative};
+use crate::game::battle::rule::{CheckResult, attack, check_roll, choose_target, heal, initiative};
 use crate::game::battle::{BattleEvent, GameAction, Selection, check_battle_result};
 use crate::game::condition::{ActiveCondition, ConditionId};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
-use crate::game::skill::{ActionTiming, Check, Cost, Effect, Power, TargetScope};
+use crate::game::skill::{
+    ActionTiming, AttackType, Cost, EffectKind, EffectTrigger, Power, ResistEffect, SkillEffect,
+    TargetScope,
+};
 use crate::game::status::Status;
 use crate::game::world::{GameUnit, MessageEffect, Side, World};
 use rand::rngs::StdRng;
@@ -16,6 +19,24 @@ pub(super) struct TurnResolver<'a> {
     pub(super) world: World,
     pub(super) battle_event_queue: VecDeque<BattleEvent>,
     rng: &'a mut StdRng,
+}
+
+impl CheckResult {
+    /// 判定結果の文字列を返す、何も表示しない場合は `None`
+    fn result_message(&self, world: &World, target_unit: GameUnit) -> Option<String> {
+        let target_name = world.name(target_unit);
+        match self {
+            CheckResult::Miss => match target_unit {
+                GameUnit::Party { .. } => Some(format!("{target_name}はすばやくみをかわした！")),
+                GameUnit::Enemy { .. } => {
+                    Some(format!("ミス！　{target_name}はダメージをうけない！"))
+                }
+            },
+            CheckResult::Hit => None,
+            CheckResult::Resist { .. } => Some(format!("{target_name}はていこうした！")),
+            CheckResult::CriticalHit => Some("クリティカルヒット！".to_string()),
+        }
+    }
 }
 
 impl<'a> TurnResolver<'a> {
@@ -153,7 +174,7 @@ impl<'a> TurnResolver<'a> {
     /// 対象を決めて効果を実行する
     fn perform_action(&mut self, action: GameAction) {
         let skill = self.world.master.skill(action.skill_id);
-        let effect = skill.effect;
+        let effects = skill.main_effects.clone();
         let scope = skill.target;
 
         // ターゲットを決める
@@ -165,24 +186,79 @@ impl<'a> TurnResolver<'a> {
                 self.push_clear_details_event();
             }
 
-            match effect {
-                Effect::AttackMethod => {
-                    let attack_method = self.world.attack_method(action.actor);
-                    self.resolve_damage(
-                        action.actor,
-                        target_unit,
-                        attack_method.check,
-                        attack_method.power,
-                    );
+            self.perform_effects(&effects, action.actor, target_unit);
+        }
+    }
+
+    /// スキル効果（ひとつのスキルは複数の [`SkillEffect`] を持つ）をすべて解決する
+    fn perform_effects(
+        &mut self,
+        effects: &[SkillEffect],
+        actor_unit: GameUnit,
+        target_unit: GameUnit,
+    ) {
+        // 最初のスキルと残りのスキルに分ける
+        let Some((first, rest)) = effects.split_first() else {
+            return;
+        };
+        let on_first_success = self.perform_effect(first, actor_unit, target_unit);
+        for effect in rest {
+            // すでに敵が倒れていたら追加効果は発動しない
+            if self.world.state.is_dead(target_unit) {
+                break;
+            }
+            match effect.trigger {
+                EffectTrigger::Always => {
+                    self.perform_effect(effect, actor_unit, target_unit);
                 }
-                Effect::Damage { check, power, .. } => {
-                    self.resolve_damage(action.actor, target_unit, check, power);
-                }
-                Effect::Heal { power } => self.resolve_heal(target_unit, power),
-                Effect::Condition { condition_id } => {
-                    self.resolve_condition(target_unit, condition_id);
+                EffectTrigger::OnFirstSuccess => {
+                    if on_first_success {
+                        self.perform_effect(effect, actor_unit, target_unit);
+                    }
                 }
             }
+        }
+    }
+
+    /// 個別の [`SkillEffect`] の判定を行う、成功とみなされた場合 `true` を返す
+    fn perform_effect(
+        &mut self,
+        effect: &SkillEffect,
+        actor_unit: GameUnit,
+        target_unit: GameUnit,
+    ) -> bool {
+        let actor_status = self.world.state.status(actor_unit);
+        let target_status = self.world.state.status(target_unit);
+
+        // 攻撃判定ロールを行う
+        let check_result = check_roll(effect.check, actor_status, target_status, self.rng);
+        if let Some(message) = check_result.result_message(&self.world, target_unit) {
+            self.push_message_event(message);
+        }
+
+        match effect.kind {
+            EffectKind::AttackMethod => {
+                let attack_method = self.world.attack_method(actor_unit);
+                self.deal_damage(
+                    AttackType::Weapon,
+                    check_result,
+                    actor_unit,
+                    target_unit,
+                    attack_method.power,
+                );
+            }
+            EffectKind::Damage { attack_type, power } => {
+                self.deal_damage(attack_type, check_result, actor_unit, target_unit, power);
+            }
+            EffectKind::Heal { power } => self.restore_hp(target_unit, power),
+            EffectKind::Condition { condition_id } => {
+                self.add_condition(check_result, target_unit, condition_id);
+            }
+        }
+
+        match check_result {
+            CheckResult::Miss | CheckResult::Resist { .. } => false,
+            CheckResult::Hit | CheckResult::CriticalHit => true,
         }
     }
 
@@ -211,35 +287,49 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
-    fn resolve_damage(
+    /// ダメージ判定を行い結果のメッセージを積む
+    fn deal_damage(
         &mut self,
+        attack_type: AttackType,
+        check_result: CheckResult,
         actor_unit: GameUnit,
         target_unit: GameUnit,
-        check: Check,
         power: Power,
     ) {
-        let target_name = self.world.name(target_unit);
+        // ミスの場合はダメージ表示をしない
+        match check_result {
+            CheckResult::Miss => return,
+            CheckResult::Resist { .. } | CheckResult::Hit | CheckResult::CriticalHit => {}
+        }
 
-        let attack_result = attack(
+        let target_name = self.world.name(target_unit);
+        let damage = attack(
+            attack_type,
+            check_result,
             self.world.state.status(actor_unit),
             self.world.state.status(target_unit),
             &self.world.condition_modifiers(actor_unit),
             &self.world.condition_modifiers(target_unit),
-            check,
             power,
             self.rng,
         );
-        match attack_result {
-            AttackResult::Miss => self.push_miss_message(target_unit),
-            AttackResult::Hit { damage } => self.push_damage_message(target_unit, damage),
-            AttackResult::CriticalHit { damage } => {
-                self.push_message_event("クリティカルヒット！".to_string());
-                self.push_damage_message(target_unit, damage);
-            }
-            AttackResult::Resist { damage } => {
-                self.push_message_event(format!("{target_name}はていこうした！"));
-                self.push_damage_message(target_unit, damage);
-            }
+
+        if damage == 0 {
+            self.push_message_event(format!("{target_name}はダメージをうけなかった！"));
+        } else {
+            let damage_effect = MessageEffect::Damage {
+                unit: target_unit,
+                amount: damage,
+            };
+            let message = match target_unit {
+                GameUnit::Party { .. } => {
+                    format!("{target_name}は{damage}ポイントのダメージをうけた！")
+                }
+                GameUnit::Enemy { .. } => {
+                    format!("{target_name}に{damage}ポイントのダメージをあたえた！")
+                }
+            };
+            self.push_message_and_effect_event(message, damage_effect);
         }
 
         // 死亡判定
@@ -253,43 +343,11 @@ impl<'a> TurnResolver<'a> {
         }
     }
 
-    fn resolve_heal(&mut self, target_unit: GameUnit, power: Power) {
+    /// 回復量判定を行い、結果のメッセージを積む
+    fn restore_hp(&mut self, target_unit: GameUnit, power: Power) {
         let heal_result = heal(power, self.rng);
-        self.push_heal_message(target_unit, heal_result.amount);
-    }
-
-    fn resolve_condition(&mut self, target_unit: GameUnit, condition_id: ConditionId) {
-        self.push_condition_added_message(target_unit, condition_id);
-    }
-
-    fn push_miss_message(&mut self, defender_unit: GameUnit) {
-        let name = self.world.name(defender_unit);
-        let message = match defender_unit {
-            GameUnit::Party { .. } => format!("{name}はすばやくみをかわした！"),
-            GameUnit::Enemy { .. } => format!("ミス！　{name}はダメージをうけない！"),
-        };
-        self.push_message_event(message);
-    }
-
-    fn push_damage_message(&mut self, defender_unit: GameUnit, damage: u32) {
-        let name = self.world.name(defender_unit);
-        if damage == 0 {
-            self.push_message_event(format!("{name}はダメージをうけなかった！"));
-        } else {
-            let damage_effect = MessageEffect::Damage {
-                unit: defender_unit,
-                amount: damage,
-            };
-            let message = match defender_unit {
-                GameUnit::Party { .. } => format!("{name}は{damage}ポイントのダメージをうけた！"),
-                GameUnit::Enemy { .. } => format!("{name}に{damage}ポイントのダメージをあたえた！"),
-            };
-            self.push_message_and_effect_event(message, damage_effect);
-        }
-    }
-
-    fn push_heal_message(&mut self, target_unit: GameUnit, amount: u32) {
         let name = self.world.name(target_unit);
+        let amount = heal_result.amount;
         let heal_effect = MessageEffect::Heal {
             unit: target_unit,
             amount,
@@ -300,18 +358,55 @@ impl<'a> TurnResolver<'a> {
         );
     }
 
-    /// 状態異常の開始イベントを積む
-    fn push_condition_added_message(&mut self, unit: GameUnit, condition_id: ConditionId) {
+    /// 状態異常判定を行い、結果のメッセージを積む
+    fn add_condition(
+        &mut self,
+        check_result: CheckResult,
+        target_unit: GameUnit,
+        condition_id: ConditionId,
+    ) {
         let condition = self.world.master.condition(condition_id);
-        let effect = MessageEffect::UpdateCondition {
-            unit,
-            id: condition_id,
-            remaining_turns: condition.duration,
+        let remaining_turns = match check_result {
+            CheckResult::Miss => 0,
+            CheckResult::Hit => condition.duration,
+            CheckResult::Resist(resist_effect) => match resist_effect {
+                ResistEffect::Halve => condition.duration / 2,
+                ResistEffect::Shorten(turn) => condition.duration.saturating_sub(turn),
+                ResistEffect::Negate => 0,
+            },
+            CheckResult::CriticalHit => unreachable!("状態異常魔法はクリティカルヒットしない"),
         };
-        if let Some(message) = condition.format_added_message(&self.world.name(unit)) {
-            self.push_message_and_effect_event(message, effect);
+        // すでにかかっているかをチェック
+        let current_remaining_turns = self
+            .world
+            .state
+            .conditions(target_unit)
+            .iter()
+            .find(|c| c.id == condition_id)
+            .map_or(0, |c| c.remaining_turns);
+
+        // 現在の効果時間より短い場合は何もしない
+        if remaining_turns <= current_remaining_turns {
+            return;
+        }
+
+        let effect = MessageEffect::UpdateCondition {
+            unit: target_unit,
+            id: condition_id,
+            remaining_turns,
+        };
+
+        // 上書きされた場合と新規にかかった場合でメッセージを出し分け
+        let target_name = self.world.name(target_unit);
+        let message = if current_remaining_turns > 0 {
+            condition.format_reapplied_message(&target_name)
         } else {
-            self.push_effect_event(effect);
+            condition.format_added_message(&target_name)
+        };
+
+        match message {
+            Some(message) => self.push_message_and_effect_event(message, effect),
+            None => self.push_effect_event(effect),
         }
     }
 
@@ -449,10 +544,11 @@ mod tests {
     use crate::game::battle::tests::{effects, texts};
     use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
     use crate::game::test_data::{
-        TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID, TEST_GROUP_ATTACK_SPELL_ID, TEST_GUARD_CONDITION_ID,
+        TEST_ATTACK_AND_CONDITION_SKILL_ID, TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID,
+        TEST_GROUP_ATTACK_SPELL_ID, TEST_GUARD_CONDITION_ID, TEST_HEAL_AND_REDUCTION_SPELL_ID,
         TEST_HEAL_SPELL_ID, TEST_MAGE_ID, TEST_MAGIC_BOOST_SPELL_ID, TEST_REDUCTION_CONDITION_ID,
-        TEST_REDUCTION_SPELL_ID, TEST_WEAPON_BOOST_CONDITION_ID, TEST_WEAPON_BOOST_SPELL_ID,
-        test_world, test_world_with_two_groups,
+        TEST_REDUCTION_SPELL_ID, TEST_SHORTEN_SPELL_ID, TEST_WEAPON_BOOST_CONDITION_ID,
+        TEST_WEAPON_BOOST_SPELL_ID, test_world, test_world_with_two_groups,
     };
     use rand::SeedableRng;
 
@@ -1103,5 +1199,151 @@ mod tests {
             let boosted = total_damage(&resolve_in(boosted_world.clone(), attack, seed));
             assert_eq!(boosted, base + 10, "seed={seed}");
         }
+    }
+
+    // --- 複数の効果 ---
+
+    #[test]
+    fn every_always_effect_is_resolved_in_order() {
+        let action = action_to_member(
+            TEST_MAGE_ID,
+            TEST_HEAL_AND_REDUCTION_SPELL_ID,
+            TEST_FIGHTER_ID,
+        );
+        let events = resolve_one(action, 0);
+
+        // 先頭は MP の消費。そのあとに、回復と状態異常が登録した順に並ぶ
+        assert!(matches!(
+            effects(&events)[1..],
+            [
+                MessageEffect::Heal { .. },
+                MessageEffect::UpdateCondition { .. }
+            ]
+        ));
+    }
+
+    /// テスト戦士がテスト敵に、攻撃が当たったら抵抗判定をして状態異常をかける技を使う
+    fn resolve_attack_and_condition(world: World, seed: u64) -> VecDeque<BattleEvent> {
+        let action = action(TEST_FIGHTER_ID, TEST_ATTACK_AND_CONDITION_SKILL_ID);
+        resolve_in(world, action, seed)
+    }
+
+    fn adds_condition(events: &VecDeque<BattleEvent>) -> bool {
+        effects(events)
+            .iter()
+            .any(|e| matches!(e, MessageEffect::UpdateCondition { .. }))
+    }
+
+    #[test]
+    fn additional_effect_depends_on_first_check_and_its_own_check() {
+        let (mut miss_count, mut resist_count, mut added_count) = (0, 0, 0);
+        for seed in 0..200 {
+            let events = resolve_attack_and_condition(test_world(), seed);
+            let is_resisted = texts(&events).contains(&"テスト敵Ａはていこうした！");
+
+            if damaged_units(&events).is_empty() {
+                // 攻撃が外れたら追加の判定もしないので、外れのメッセージだけで終わる
+                miss_count += 1;
+                assert_eq!(texts(&events).len(), 2, "seed={seed}");
+                assert!(!adds_condition(&events), "seed={seed}");
+            } else if is_resisted {
+                resist_count += 1;
+                assert!(!adds_condition(&events), "seed={seed}");
+            } else {
+                added_count += 1;
+                assert!(adds_condition(&events), "seed={seed}");
+            }
+        }
+        assert!(miss_count > 0 && resist_count > 0 && added_count > 0);
+    }
+
+    #[test]
+    fn remaining_effects_are_skipped_when_target_is_defeated() {
+        // どのテスト敵も残り HP 1 なので、当たれば必ず倒れる
+        let mut world = test_world();
+        for id in 0..3 {
+            world.state.apply(MessageEffect::Damage {
+                unit: enemy(id),
+                amount: 29,
+            });
+        }
+
+        for seed in 0..100 {
+            let events = resolve_attack_and_condition(world.clone(), seed);
+            assert!(!adds_condition(&events), "seed={seed}");
+        }
+    }
+
+    // --- 状態異常の重ねがけと抵抗 ---
+
+    #[test]
+    fn recasting_condition_spell_shows_reapplied_message() {
+        let world = world_with_reduction(TEST_FIGHTER_ID.into(), 1);
+        let action = action_to_member(TEST_MAGE_ID, TEST_REDUCTION_SPELL_ID, TEST_FIGHTER_ID);
+
+        assert_eq!(
+            texts(&resolve_in(world, action, 0))[1..],
+            ["テスト戦士のテスト軽減がのびた！"]
+        );
+    }
+
+    /// テスト戦士が、抵抗されるとターン数が 2 減る呪文（通常 3 ターン）を唱える。
+    /// 抵抗されたかどうか、唱え終わったあとの残りターン、2行目以降のメッセージを返す
+    fn resolve_shorten_spell(world: World, seed: u64) -> (bool, Vec<u32>, Vec<String>) {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut resolver = TurnResolver::new(world, &mut rng);
+        resolver.resolve_action(action(TEST_FIGHTER_ID, TEST_SHORTEN_SPELL_ID));
+
+        let messages: Vec<String> = texts(&resolver.battle_event_queue)[1..]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let remaining_turns = resolver
+            .world
+            .state
+            .conditions(enemy(0))
+            .iter()
+            .map(|c| c.remaining_turns)
+            .collect();
+        let is_resisted = messages.contains(&"テスト敵Ａはていこうした！".to_string());
+        (is_resisted, remaining_turns, messages)
+    }
+
+    #[test]
+    fn resisted_condition_is_shortened() {
+        let (mut hit_count, mut resist_count) = (0, 0);
+        for seed in 0..100 {
+            let (is_resisted, remaining_turns, _) = resolve_shorten_spell(test_world(), seed);
+            if is_resisted {
+                resist_count += 1;
+                assert_eq!(remaining_turns, vec![1], "seed={seed}");
+            } else {
+                hit_count += 1;
+                assert_eq!(remaining_turns, vec![3], "seed={seed}");
+            }
+        }
+        assert!(hit_count > 0 && resist_count > 0);
+    }
+
+    #[test]
+    fn shorter_condition_does_not_overwrite_longer_one() {
+        // 残り 2 ターンの相手に、短縮されて 1 ターンになった同じ状態異常をかける
+        let mut resist_count = 0;
+        for seed in 0..100 {
+            let world = world_with_reduction(enemy(0), 2);
+            let (is_resisted, remaining_turns, messages) = resolve_shorten_spell(world, seed);
+            if is_resisted {
+                resist_count += 1;
+                assert_eq!(remaining_turns, vec![2], "seed={seed}");
+                // 何も変わっていないので、かかった・延びたとは表示しない
+                for message in [
+                    "テスト敵Ａにテスト軽減がかかった！",
+                    "テスト敵Ａのテスト軽減がのびた！",
+                ] {
+                    assert!(!messages.contains(&message.to_string()), "seed={seed}");
+                }
+            }
+        }
+        assert!(resist_count > 0);
     }
 }

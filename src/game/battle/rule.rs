@@ -1,6 +1,6 @@
-use crate::game::condition::{AttackType, ConditionModifier};
+use crate::game::condition::ConditionModifier;
 use crate::game::dice::D20;
-use crate::game::skill::{Check, DamageKind, Power};
+use crate::game::skill::{AttackType, Check, DamageKind, Power, ResistEffect};
 use crate::game::status::Status;
 use crate::game::world::Side;
 use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
@@ -76,27 +76,65 @@ pub(super) fn choose_target<T: Rng>(member_count: usize, rng: &mut T) -> usize {
     rng.sample(dist)
 }
 
-pub(super) enum AttackResult {
-    Miss,
-    Resist { damage: u32 },
-    Hit { damage: u32 },
-    CriticalHit { damage: u32 },
+/// 攻撃判定
+pub(super) fn check_roll<T: Rng>(
+    check: Option<Check>,
+    actor_status: Status,
+    target_status: Status,
+    rng: &mut T,
+) -> CheckResult {
+    match check {
+        Some(Check::AttackRoll) => {
+            // 攻撃判定
+            let hit_bonus = actor_status.hit_bonus();
+            let dodge = target_status.dodge();
+            let fumble_threshold = 1;
+            let critical_threshold = 20;
+            attack_roll(
+                D20.roll_times(rng, 1),
+                hit_bonus,
+                dodge,
+                fumble_threshold,
+                critical_threshold,
+            )
+        }
+        Some(Check::SavingThrow { on_resist }) => {
+            // 抵抗判定
+            let spellcasting_bonus = actor_status.spellcasting_bonus();
+            let spell_resistance = target_status.spell_resistance();
+            saving_throw(
+                D20.roll_times(rng, 1),
+                on_resist,
+                spellcasting_bonus,
+                spell_resistance,
+            )
+        }
+        None => CheckResult::Hit,
+    }
 }
 
 /// 攻撃判定を行い、結果をダメージとともに返却する
 ///
 /// `actor_modifiers` / `target_modifiers` は、攻撃する側・される側にかかっている状態の補正
 pub(super) fn attack<T: Rng>(
+    attack_type: AttackType,
+    check_result: CheckResult,
     actor_status: Status,
     target_status: Status,
     actor_modifiers: &[ConditionModifier],
     target_modifiers: &[ConditionModifier],
-    check: Check,
     power: Power,
     rng: &mut T,
-) -> AttackResult {
-    match check {
-        Check::AttackRoll => weapon_attack(
+) -> u32 {
+    let (is_critical, resist_effect) = match check_result {
+        CheckResult::Miss => return 0,
+        CheckResult::Hit => (false, None),
+        CheckResult::Resist(on_resist) => (false, Some(on_resist)),
+        CheckResult::CriticalHit => (true, None),
+    };
+    match attack_type {
+        AttackType::Weapon => weapon_damage(
+            is_critical,
             actor_status,
             target_status,
             actor_modifiers,
@@ -104,14 +142,15 @@ pub(super) fn attack<T: Rng>(
             power,
             rng,
         ),
-        Check::SavingThrow => spell_attack(
+        AttackType::Magic => spell_damage(
+            resist_effect,
             actor_status,
-            target_status,
             actor_modifiers,
             target_modifiers,
             power,
             rng,
         ),
+        AttackType::All => unreachable!("攻撃種別として物理・魔法両方受け取らない"),
     }
 }
 
@@ -126,86 +165,46 @@ pub(super) fn heal<T: Rng>(power: Power, rng: &mut T) -> HealResult {
     }
 }
 
-fn weapon_attack<T: Rng>(
+fn weapon_damage<T: Rng>(
+    is_critical: bool,
     actor_status: Status,
     target_status: Status,
     actor_modifiers: &[ConditionModifier],
     target_modifiers: &[ConditionModifier],
     power: Power,
     rng: &mut T,
-) -> AttackResult {
-    let hit_bonus = actor_status.hit_bonus();
-    let dodge = target_status.dodge();
-    let damage_result = |is_critical, rng: &mut T| {
-        let base_damage = weapon_damage(
-            if is_critical {
-                power.roll_critical(rng)
-            } else {
-                power.roll(rng)
-            },
-            actor_status.attack_bonus(),
-            target_status.damage_reduction(),
-        );
-        DamageResult::new(AttackType::Weapon)
-            .apply_base_damage(power.element, base_damage)
-            .apply_actor_modifiers(actor_modifiers, rng)
-            .apply_target_modifiers(target_modifiers, rng)
-            .compute_damage(1)
+) -> u32 {
+    let roll = if is_critical {
+        power.roll_critical(rng)
+    } else {
+        power.roll(rng)
     };
-    // 攻撃判定
-    let fumble_threshold = 1;
-    let critical_threshold = 20;
-    match attack_roll(
-        D20.roll_times(rng, 1),
-        hit_bonus,
-        dodge,
-        fumble_threshold,
-        critical_threshold,
-    ) {
-        CheckResult::Miss => AttackResult::Miss,
-        CheckResult::Hit => AttackResult::Hit {
-            damage: damage_result(false, rng),
-        },
-        CheckResult::CriticalHit => AttackResult::CriticalHit {
-            damage: damage_result(true, rng),
-        },
-        CheckResult::Resist => unreachable!("物理攻撃は抵抗されない"),
-    }
+    let attack_bonus = actor_status.attack_bonus();
+    let damage_reduction = target_status.damage_reduction();
+    let base_damage = (roll + attack_bonus.0 - damage_reduction.0).max(0);
+
+    DamageResult::new(AttackType::Weapon)
+        .apply_base_damage(power.element, base_damage)
+        .apply_actor_modifiers(actor_modifiers, rng)
+        .apply_target_modifiers(target_modifiers, rng)
+        .compute_damage(1)
 }
 
-fn spell_attack<T: Rng>(
+fn spell_damage<T: Rng>(
+    resist_effect: Option<ResistEffect>,
     actor_status: Status,
-    target_status: Status,
     actor_modifiers: &[ConditionModifier],
     target_modifiers: &[ConditionModifier],
     power: Power,
     rng: &mut T,
-) -> AttackResult {
-    let spellcasting_bonus = actor_status.spellcasting_bonus();
-    let spell_resistance = target_status.spell_resistance();
-    // 抵抗判定
-    let casting_result = casting_roll(D20.roll_times(rng, 1), spellcasting_bonus, spell_resistance);
-
-    let damage_result = |is_resisted, rng: &mut T| {
-        let base_damage = spell_damage(power.roll(rng));
-        DamageResult::new(AttackType::Magic)
-            .apply_base_damage(power.element, base_damage)
-            .apply_actor_modifiers(actor_modifiers, rng)
-            .apply_target_modifiers(target_modifiers, rng)
-            .apply_resisted(is_resisted)
-            .compute_damage(0)
-    };
-    match casting_result {
-        CheckResult::Resist => AttackResult::Resist {
-            damage: damage_result(true, rng),
-        },
-        CheckResult::Hit => AttackResult::Hit {
-            damage: damage_result(false, rng),
-        },
-        CheckResult::CriticalHit | CheckResult::Miss => {
-            unreachable!("魔法攻撃は必中でクリティカルしない")
-        }
-    }
+) -> u32 {
+    let base_damage = power.roll(rng).max(0);
+    DamageResult::new(AttackType::Magic)
+        .apply_base_damage(power.element, base_damage)
+        .apply_actor_modifiers(actor_modifiers, rng)
+        .apply_target_modifiers(target_modifiers, rng)
+        .apply_resisted(resist_effect)
+        .compute_damage(0)
 }
 
 /// ダメージ計算を行う構造体
@@ -221,8 +220,8 @@ struct DamageResult {
     all_element_reduction: i32,
     /// 受ける側が防御しているか
     is_guarding: bool,
-    /// 呪文が抵抗を受けたか
-    is_resisting: bool,
+    /// 呪文抵抗による効果
+    resist_effect: Option<ResistEffect>,
 }
 
 impl DamageResult {
@@ -233,7 +232,7 @@ impl DamageResult {
             element_reduces: HashMap::default(),
             all_element_reduction: 0,
             is_guarding: false,
-            is_resisting: false,
+            resist_effect: None,
         }
     }
 
@@ -244,8 +243,12 @@ impl DamageResult {
     }
 
     /// 呪文が抵抗されたかを適用する
-    fn apply_resisted(&mut self, is_resisting: bool) -> &mut Self {
-        self.is_resisting = is_resisting;
+    fn apply_resisted(&mut self, resist_effect: Option<ResistEffect>) -> &mut Self {
+        debug_assert!(
+            !matches!(resist_effect, Some(ResistEffect::Shorten { .. })),
+            "短縮の抵抗がダメージ計算で使われている"
+        );
+        self.resist_effect = resist_effect;
         self
     }
 
@@ -297,13 +300,18 @@ impl DamageResult {
     /// 4. 属性を問わない軽減を引く
     /// 5. 最小値以下であれば引き上げて u32 に変換する
     fn compute_damage(&self, min_value: i32) -> u32 {
-        let damage_ratio = match (self.is_guarding, self.is_resisting) {
+        let damage_ratio = match (self.is_guarding, self.resist_effect) {
             // 防御も抵抗もなし
-            (false, false) => 1,
+            (false, None) => 1,
             // 防御または抵抗による半減がある
-            (true, false) | (false, true) => 2,
+            (true, None) | (false, Some(ResistEffect::Halve)) => 2,
             // 防御かつ抵抗による半減がある
-            (true, true) => 4,
+            (true, Some(ResistEffect::Halve)) => 4,
+            // 抵抗によって無効化される
+            (_, Some(ResistEffect::Negate)) => return 0,
+            (_, Some(ResistEffect::Shorten { .. })) => {
+                unreachable!("攻撃魔法で抵抗：短縮の効果はこない")
+            }
         };
         self.element_damages
             .iter()
@@ -412,11 +420,11 @@ impl Status {
 }
 
 /// 攻撃判定の結果
-#[derive(PartialEq, Debug)]
-enum CheckResult {
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(super) enum CheckResult {
     Miss,
     Hit,
-    Resist,
+    Resist(ResistEffect),
     CriticalHit,
 }
 
@@ -440,44 +448,33 @@ fn attack_roll(
 }
 
 /// 魔法行使 ロール、`roll` は 2d6 の出目の合計
-fn casting_roll(
+fn saving_throw(
     roll: i32,
+    on_resist: ResistEffect,
     spellcasting_bonus: SpellcastingBonus,
     spell_resistance: SpellResistance,
 ) -> CheckResult {
     if roll + spellcasting_bonus.0 >= spell_resistance.0 {
         CheckResult::Hit
     } else {
-        CheckResult::Resist
+        CheckResult::Resist(on_resist)
     }
-}
-
-/// 武器そのもののダメージ計算、`roll` は [`Power`] を振った結果
-///
-/// 負になっても、追加ダメージを減らさないように 0 で止める
-fn weapon_damage(roll: i32, attack_bonus: AttackBonus, damage_reduction: DamageReduction) -> i32 {
-    (roll + attack_bonus.0 - damage_reduction.0).max(0)
-}
-
-/// 呪文そのもののダメージ計算、`roll` は [`Power`] を振った結果
-fn spell_damage(roll: i32) -> i32 {
-    roll.max(0)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::game::battle::rule;
-    use crate::game::condition::{AttackType, ConditionModifier};
+    use crate::game::condition::ConditionModifier;
     use crate::game::dice::D6;
-    use crate::game::skill::{Check, DamageKind, Power};
+    use crate::game::skill::{AttackType, Check, DamageKind, Power, ResistEffect};
     use crate::game::status::Status;
     use crate::game::world::Side;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, CheckResult, DamageReduction, DamageResult, Dodge, HitBonus,
-        InitiativeRoll, SpellResistance, SpellcastingBonus, attack, attack_roll, casting_roll,
-        heal, initiative, spell_damage, weapon_damage,
+        AttackBonus, CheckResult, DamageReduction, DamageResult, Dodge, HitBonus, InitiativeRoll,
+        SpellResistance, SpellcastingBonus, attack, attack_roll, check_roll, heal, initiative,
+        saving_throw,
     };
     use std::cmp::Ordering;
 
@@ -638,77 +635,70 @@ mod tests {
         assert_eq!(status(10, 10, 10, 1).damage_reduction(), DamageReduction(0));
     }
 
-    #[test]
-    fn weapon_damage_adds_bonus_to_roll() {
-        assert_eq!(weapon_damage(4, AttackBonus(3), DamageReduction(0)), 7);
+    /// 威力が固定値 `flat` だけの武器（斬）が命中したときのダメージ
+    fn flat_weapon_attack(
+        flat: i32,
+        actor_status: Status,
+        target_status: Status,
+        actor_modifiers: &[ConditionModifier],
+    ) -> u32 {
+        attack(
+            AttackType::Weapon,
+            CheckResult::Hit,
+            actor_status,
+            target_status,
+            actor_modifiers,
+            &[],
+            Power {
+                flat,
+                count: 0,
+                ..power_1d6()
+            },
+            &mut StdRng::seed_from_u64(0),
+        )
     }
 
     #[test]
-    fn weapon_damage_subtracts_reduction() {
-        assert_eq!(weapon_damage(4, AttackBonus(3), DamageReduction(2)), 5);
-    }
-
-    #[test]
-    fn weapon_damage_is_not_negative() {
-        // 負のまま返すと、追加ダメージまで減ってしまう
-        assert_eq!(weapon_damage(1, AttackBonus(-3), DamageReduction(0)), 0);
-        assert_eq!(weapon_damage(2, AttackBonus(0), DamageReduction(5)), 0);
+    fn weapon_attack_adds_strength_and_subtracts_reduction() {
+        // 4 + 3（STR 16）= 7
+        assert_eq!(flat_weapon_attack(4, hero(), slime(), &[]), 7);
+        // 4 + 3 − 2（VIT 18）= 5
+        let tough = status(10, 10, 10, 18);
+        assert_eq!(flat_weapon_attack(4, hero(), tough, &[]), 5);
     }
 
     #[test]
     fn weapon_attack_deals_at_least_one() {
-        // STR 1 → −5 なので、1d6 の武器そのもののダメージは 0 か 1。クリティカル以外は必ず 1 になる
-        let weak = status(1, 14, 11, 10);
-        let mut hit_count = 0;
-        for seed in 0..100 {
-            let mut rng = StdRng::seed_from_u64(seed);
-            if let AttackResult::Hit { damage } = attack(
-                weak,
-                slime(),
-                &[],
-                &[],
-                Check::AttackRoll,
-                power_1d6(),
-                &mut rng,
-            ) {
-                hit_count += 1;
-                assert_eq!(damage, 1);
-            }
-        }
-        assert!(hit_count > 0);
+        // 1 − 5（STR 1）= −4 → 最低保証の 1
+        let weak = status(1, 10, 10, 10);
+        assert_eq!(flat_weapon_attack(1, weak, slime(), &[]), 1);
     }
 
     #[test]
     fn negative_weapon_damage_does_not_reduce_extra_damage() {
-        // STR 1 → −5 なので、固定値 1 の武器そのもののダメージは 1 − 5 = −4 → 0
-        // 追加の聖 3 はそのまま通って 3。0 で止めないと −4 + 3 = −1 → 最低保証の 1 になる
-        let weak = status(1, 14, 11, 10);
-        let power = Power {
-            flat: 1,
-            dice: D6,
-            count: 0,
-            element: Some(DamageKind::Slash),
-        };
-        let mut hit_count = 0;
-        for seed in 0..100 {
-            let mut rng = StdRng::seed_from_u64(seed);
-            match attack(
-                weak,
+        // 武器そのもののダメージは 1 − 5 = −4 → 0 で、追加の聖 3 はそのまま通って 3
+        // 0 で止めないと −4 + 3 = −1 → 最低保証の 1 になる
+        let weak = status(1, 10, 10, 10);
+        let extra = [extra_damage(AttackType::Weapon, 3)];
+        assert_eq!(flat_weapon_attack(1, weak, slime(), &extra), 3);
+    }
+
+    #[test]
+    fn missed_attack_deals_no_damage() {
+        // 武器の最低保証の 1 も、外れたら入らない
+        for attack_type in [AttackType::Weapon, AttackType::Magic] {
+            let damage = attack(
+                attack_type,
+                CheckResult::Miss,
+                hero(),
                 slime(),
-                &[extra_damage(AttackType::Weapon, 3)],
+                &[extra_damage(AttackType::All, 3)],
                 &[],
-                Check::AttackRoll,
-                power,
-                &mut rng,
-            ) {
-                AttackResult::Hit { damage } | AttackResult::CriticalHit { damage } => {
-                    hit_count += 1;
-                    assert_eq!(damage, 3, "seed={seed}");
-                }
-                AttackResult::Miss | AttackResult::Resist { .. } => {}
-            }
+                power_1d6(),
+                &mut StdRng::seed_from_u64(0),
+            );
+            assert_eq!(damage, 0, "{attack_type:?}");
         }
-        assert!(hit_count > 0);
     }
 
     // --- 属性ごとの足し引き ---
@@ -908,46 +898,33 @@ mod tests {
         }
     }
 
-    /// ゆうしゃがスライムを 1d6 の武器で攻撃する
-    fn hero_attack(
-        actor_modifiers: &[ConditionModifier],
-        target_modifiers: &[ConditionModifier],
-        seed: u64,
-    ) -> AttackResult {
-        attack(
-            hero(),
-            slime(),
-            actor_modifiers,
-            target_modifiers,
-            Check::AttackRoll,
-            power_1d6(),
-            &mut StdRng::seed_from_u64(seed),
-        )
-    }
-
     #[test]
     fn extra_damage_dice_are_not_doubled_by_critical() {
         // 武器は 2d6 + 3 = 5〜15 に増えるが、追加は 1d6 のまま。同じシードの差が 1〜6 になる
+        let critical = |actor_modifiers: &[ConditionModifier], seed| {
+            attack(
+                AttackType::Weapon,
+                CheckResult::CriticalHit,
+                hero(),
+                slime(),
+                actor_modifiers,
+                &[],
+                power_1d6(),
+                &mut StdRng::seed_from_u64(seed),
+            )
+        };
         let extra = [ConditionModifier::ExtraDamage {
             attack_type: AttackType::Weapon,
             power: power_1d6(),
         }];
-        let mut critical_count = 0;
-        for seed in 0..1000 {
-            if let (
-                AttackResult::CriticalHit { damage: base },
-                AttackResult::CriticalHit { damage: boosted },
-            ) = (hero_attack(&[], &[], seed), hero_attack(&extra, &[], seed))
-            {
-                critical_count += 1;
-                let diff = i64::from(boosted) - i64::from(base);
-                assert!(
-                    (1..=6).contains(&diff),
-                    "seed={seed}: base={base}, boosted={boosted}"
-                );
-            }
+        for seed in 0..100 {
+            let (base, boosted) = (critical(&[], seed), critical(&extra, seed));
+            let diff = i64::from(boosted) - i64::from(base);
+            assert!(
+                (1..=6).contains(&diff),
+                "seed={seed}: base={base}, boosted={boosted}"
+            );
         }
-        assert!(critical_count > 0);
     }
 
     #[test]
@@ -976,61 +953,80 @@ mod tests {
     }
 
     #[test]
-    fn attack_uses_skill_power() {
+    fn weapon_attack_damage_stays_within_range() {
         // 2 + 2d6 の威力：命中は 2d6 + 2 + 3 = 7〜17、クリティカルは 4d6 + 2 + 3 = 9〜29
         let power = Power {
             flat: 2,
-            dice: D6,
-            count: 2,
-            element: Some(DamageKind::Slash),
+            ..power_2d6()
         };
+        let cases = [
+            (CheckResult::Hit, 7..=17),
+            (CheckResult::CriticalHit, 9..=29),
+        ];
         let mut rng = StdRng::seed_from_u64(0);
-        for _ in 0..1000 {
-            match attack(
-                hero(),
-                slime(),
-                &[],
-                &[],
-                Check::AttackRoll,
-                power,
-                &mut rng,
-            ) {
-                AttackResult::Miss => {}
-                AttackResult::Hit { damage } => assert!((7..=17).contains(&damage)),
-                AttackResult::CriticalHit { damage } => assert!((9..=29).contains(&damage)),
-                AttackResult::Resist { .. } => panic!("命中判定では抵抗の結果にならない"),
-            }
-        }
-    }
-
-    #[test]
-    fn attack_produces_every_result() {
-        // スライムに対しては 1 以外の出目ならすべて当たる（2 + 2 ≧ 1）ので、外れも出ることでファンブルがあると確かめる
-        let mut rng = StdRng::seed_from_u64(0);
-        let results: Vec<AttackResult> = (0..1000)
-            .map(|_| {
-                attack(
+        for (check_result, expected) in cases {
+            for _ in 0..1000 {
+                let damage = attack(
+                    AttackType::Weapon,
+                    check_result,
                     hero(),
                     slime(),
                     &[],
                     &[],
-                    Check::AttackRoll,
-                    power_1d6(),
+                    power,
                     &mut rng,
-                )
-            })
-            .collect();
-        assert!(results.iter().any(|r| matches!(r, AttackResult::Miss)));
-        assert!(
-            results
-                .iter()
-                .any(|r| matches!(r, AttackResult::Hit { .. }))
-        );
-        assert!(
-            results
-                .iter()
-                .any(|r| matches!(r, AttackResult::CriticalHit { .. }))
-        );
+                );
+                assert!(expected.contains(&damage), "{check_result:?}: {damage}");
+            }
+        }
+    }
+
+    // --- 判定の種類 ---
+
+    /// 同じ判定を 1000 回行った結果
+    fn check_many(check: Option<Check>, actor: Status, target: Status) -> Vec<CheckResult> {
+        let mut rng = StdRng::seed_from_u64(0);
+        (0..1000)
+            .map(|_| check_roll(check, actor, target, &mut rng))
+            .collect()
+    }
+
+    #[test]
+    fn attack_roll_produces_every_result_except_resist() {
+        // スライムに対しては 1 以外の出目ならすべて当たる（2 + 2 ≧ 1）ので、外れも出ることでファンブルがあると確かめる
+        let results = check_many(Some(Check::AttackRoll), hero(), slime());
+        assert!(results.contains(&CheckResult::Miss));
+        assert!(results.contains(&CheckResult::Hit));
+        assert!(results.contains(&CheckResult::CriticalHit));
+        assert!(!results.iter().any(|r| matches!(r, CheckResult::Resist(_))));
+    }
+
+    #[test]
+    fn saving_throw_produces_only_hit_and_resist() {
+        // d20 + 0 ≧ 6 は 75% なので、効く場合も抵抗される場合も出る
+        let results = check_many(Some(HALVE_CHECK), mind(10, 10), mind(10, 10));
+        assert!(results.contains(&CheckResult::Hit));
+        assert!(results.contains(&HALVED));
+        assert!(!results.contains(&CheckResult::Miss));
+        assert!(!results.contains(&CheckResult::CriticalHit));
+    }
+
+    #[test]
+    fn saving_throw_always_hits_when_resistance_is_too_low() {
+        // けんじゃ（INT 17 → +3）からスライム（WIS 2 → 抵抗値 2）へ：最低でも 1 + 3 = 4 ≧ 2
+        let results = check_many(Some(HALVE_CHECK), mind(17, 10), mind(10, 2));
+        assert!(results.iter().all(|r| *r == CheckResult::Hit));
+    }
+
+    #[test]
+    fn effect_without_check_always_hits() {
+        // 命中も抵抗も期待できない相手（AGI 30・WIS 30）でも必中
+        let target = Status {
+            agility: 30,
+            ..mind(10, 30)
+        };
+        let results = check_many(None, mind(1, 10), target);
+        assert!(results.iter().all(|r| *r == CheckResult::Hit));
     }
 
     // --- 回復 ---
@@ -1052,6 +1048,12 @@ mod tests {
     }
 
     // --- 抵抗判定（呪文） ---
+
+    /// 抵抗されたら半減する抵抗判定
+    const HALVE_CHECK: Check = Check::SavingThrow {
+        on_resist: ResistEffect::Halve,
+    };
+    const HALVED: CheckResult = CheckResult::Resist(ResistEffect::Halve);
 
     /// INT と WIS だけを指定したステータス（ほかは平均の 10）
     fn mind(intelligence: i32, wisdom: i32) -> Status {
@@ -1091,74 +1093,93 @@ mod tests {
     }
 
     #[test]
-    fn casting_total_equal_to_resistance_hits() {
+    fn saving_throw_total_equal_to_resistance_hits() {
         // 5 + 1 = 6 は抵抗値 6 ちょうど
         assert_eq!(
-            casting_roll(5, SpellcastingBonus(1), SpellResistance(6)),
+            saving_throw(
+                5,
+                ResistEffect::Halve,
+                SpellcastingBonus(1),
+                SpellResistance(6)
+            ),
             CheckResult::Hit
         );
     }
 
     #[test]
-    fn casting_total_one_below_resistance_is_resisted() {
+    fn saving_throw_total_one_below_resistance_is_resisted() {
         // 5 + 0 = 5 は抵抗値 6 に1足りない
         assert_eq!(
-            casting_roll(5, SpellcastingBonus(0), SpellResistance(6)),
-            CheckResult::Resist
+            saving_throw(
+                5,
+                ResistEffect::Halve,
+                SpellcastingBonus(0),
+                SpellResistance(6)
+            ),
+            HALVED
         );
     }
 
     #[test]
-    fn casting_negative_bonus_lowers_total() {
+    fn saving_throw_negative_bonus_lowers_total() {
         // 7 - 2 = 5 は抵抗値 6 に届かない。修正値を足さずに比べると効いてしまう
         assert_eq!(
-            casting_roll(7, SpellcastingBonus(-2), SpellResistance(6)),
-            CheckResult::Resist
+            saving_throw(
+                7,
+                ResistEffect::Halve,
+                SpellcastingBonus(-2),
+                SpellResistance(6)
+            ),
+            HALVED
         );
     }
 
     #[test]
-    fn casting_roll_has_no_fumble() {
+    fn saving_throw_has_no_fumble() {
         // 1 + 10 = 11 ≧ 6。命中判定と違い、出目が 1 でも外れにならない
         assert_eq!(
-            casting_roll(1, SpellcastingBonus(10), SpellResistance(6)),
+            saving_throw(
+                1,
+                ResistEffect::Halve,
+                SpellcastingBonus(10),
+                SpellResistance(6)
+            ),
             CheckResult::Hit
         );
     }
 
     #[test]
-    fn casting_roll_has_no_critical() {
+    fn saving_throw_has_no_critical() {
         // 20 + 0 = 20 < 30。命中判定と違い、出目が 20 でも必ず効くわけではない
         assert_eq!(
-            casting_roll(20, SpellcastingBonus(0), SpellResistance(30)),
-            CheckResult::Resist
+            saving_throw(
+                20,
+                ResistEffect::Halve,
+                SpellcastingBonus(0),
+                SpellResistance(30)
+            ),
+            HALVED
         );
     }
 
-    #[test]
-    fn spell_damage_is_not_negative() {
-        assert_eq!(spell_damage(9), 9);
-        // 負の固定値で、振った結果が負になったとき
-        assert_eq!(spell_damage(-3), 0);
-    }
-
-    /// 威力が固定値 `flat` だけの呪文（炎）で攻撃する。抵抗値が低いので、抵抗されることはない
+    /// 威力が固定値 `flat` だけの呪文（斬）のダメージ
     fn flat_spell_attack(
         flat: i32,
+        check_result: CheckResult,
         actor_modifiers: &[ConditionModifier],
         target_modifiers: &[ConditionModifier],
-    ) -> AttackResult {
+    ) -> u32 {
         attack(
-            mind(17, 10),
-            mind(10, 2),
+            AttackType::Magic,
+            check_result,
+            mind(10, 10),
+            mind(10, 10),
             actor_modifiers,
             target_modifiers,
-            Check::SavingThrow,
             Power {
                 flat,
-                dice: D6,
                 count: 0,
-                element: Some(DamageKind::Fire),
+                ..power_2d6()
             },
             &mut StdRng::seed_from_u64(0),
         )
@@ -1176,43 +1197,21 @@ mod tests {
             reduction(AttackType::Weapon, None, 100),
             ConditionModifier::Guard,
         ];
-        assert!(matches!(
-            flat_spell_attack(10, &actor, &target),
-            AttackResult::Hit { damage: 5 }
-        ));
+        assert_eq!(flat_spell_attack(10, CheckResult::Hit, &actor, &target), 5);
     }
 
-    /// 威力が固定値 `flat` だけの呪文（斬）が、必ず抵抗されたときのダメージ
-    fn resisted_spell_damage(
-        flat: i32,
-        actor_modifiers: &[ConditionModifier],
-        target_modifiers: &[ConditionModifier],
-    ) -> u32 {
-        // INT 1（−5）では出目が 20 でも 20 − 5 = 15 で、WIS 30 の抵抗値 16 に届かない
-        let result = attack(
-            mind(1, 10),
-            mind(10, 30),
-            actor_modifiers,
-            target_modifiers,
-            Check::SavingThrow,
-            Power {
-                flat,
-                count: 0,
-                ..power_2d6()
-            },
-            &mut StdRng::seed_from_u64(0),
-        );
-        let AttackResult::Resist { damage } = result else {
-            panic!("必ず抵抗される組み合わせにしている");
-        };
-        damage
+    #[test]
+    fn negative_spell_damage_does_not_reduce_extra_damage() {
+        // 固定値が負の呪文でも、追加の聖 5 はそのまま通る。0 で止めないと −3 + 5 = 2 になる
+        let extra = [extra_damage(AttackType::Magic, 5)];
+        assert_eq!(flat_spell_attack(-3, CheckResult::Hit, &extra, &[]), 5);
     }
 
     #[test]
     fn resist_halves_every_element() {
         // 9 ÷ 2 + 5 ÷ 2 = 4 + 2 = 6（属性ごとに切り捨て）。本体だけ半分にすると 4 + 5 = 9 になる
         let extra = [extra_damage(AttackType::Magic, 5)];
-        assert_eq!(resisted_spell_damage(9, &extra, &[]), 6);
+        assert_eq!(flat_spell_attack(9, HALVED, &extra, &[]), 6);
     }
 
     #[test]
@@ -1220,100 +1219,53 @@ mod tests {
         // 10 ÷ 2 − 2 = 3。先に引くと (10 − 2) ÷ 2 = 4 になる
         for element in [None, Some(DamageKind::Slash)] {
             let target = [reduction(AttackType::Magic, element, 2)];
-            assert_eq!(resisted_spell_damage(10, &[], &target), 3, "{element:?}");
+            let damage = flat_spell_attack(10, HALVED, &[], &target);
+            assert_eq!(damage, 3, "{element:?}");
         }
+    }
+
+    #[test]
+    fn negated_spell_deals_no_damage() {
+        let extra = [extra_damage(AttackType::Magic, 5)];
+        let negated = CheckResult::Resist(ResistEffect::Negate);
+        assert_eq!(flat_spell_attack(9, negated, &extra, &[]), 0);
     }
 
     #[test]
     fn resist_and_guard_halve_twice() {
         // 10 ÷ 2 ÷ 2 = 2
         let target = [ConditionModifier::Guard];
-        assert_eq!(resisted_spell_damage(10, &[], &target), 2);
+        let damage = flat_spell_attack(10, HALVED, &[], &target);
+        assert_eq!(damage, 2);
     }
 
     #[test]
     fn spell_attack_can_deal_zero() {
         // 2 − 5 = −3 → 0。武器と違い、最低 1 にはしない
-        assert!(matches!(
-            flat_spell_attack(2, &[], &[reduction(AttackType::All, None, 5)]),
-            AttackResult::Hit { damage: 0 }
-        ));
+        let target = [reduction(AttackType::All, None, 5)];
+        assert_eq!(flat_spell_attack(2, CheckResult::Hit, &[], &target), 0);
     }
 
     #[test]
     fn spell_attack_damage_stays_within_range() {
         // 2d6：効けば 2〜12、抵抗されれば半分の 1〜6。VIT による軽減はかからない
-        let caster = mind(10, 10);
-        let target = Status {
-            vitality: 18,
-            ..mind(10, 10)
-        };
+        let target = status(10, 10, 10, 18);
+        let cases = [(CheckResult::Hit, 2..=12), (HALVED, 1..=6)];
         let mut rng = StdRng::seed_from_u64(0);
-        for _ in 0..1000 {
-            match attack(
-                caster,
-                target,
-                &[],
-                &[],
-                Check::SavingThrow,
-                power_2d6(),
-                &mut rng,
-            ) {
-                AttackResult::Hit { damage } => assert!((2..=12).contains(&damage)),
-                AttackResult::Resist { damage } => assert!((1..=6).contains(&damage)),
-                AttackResult::Miss | AttackResult::CriticalHit { .. } => {
-                    panic!("抵抗判定では外れやクリティカルにならない")
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn spell_attack_produces_both_results() {
-        // d20 + 0 ≧ 6 は 75% なので、効く場合も抵抗される場合も出る
-        let mut rng = StdRng::seed_from_u64(0);
-        let results: Vec<AttackResult> = (0..1000)
-            .map(|_| {
-                attack(
+        for (check_result, expected) in cases {
+            for _ in 0..1000 {
+                let damage = attack(
+                    AttackType::Magic,
+                    check_result,
                     mind(10, 10),
-                    mind(10, 10),
+                    target,
                     &[],
                     &[],
-                    Check::SavingThrow,
                     power_2d6(),
                     &mut rng,
-                )
-            })
-            .collect();
-        assert!(
-            results
-                .iter()
-                .any(|r| matches!(r, AttackResult::Hit { .. }))
-        );
-        assert!(
-            results
-                .iter()
-                .any(|r| matches!(r, AttackResult::Resist { .. }))
-        );
-    }
-
-    #[test]
-    fn spell_attack_always_hits_when_resistance_is_too_low() {
-        // けんじゃ（INT 17 → +3）からスライム（WIS 2 → 抵抗値 2）へ：最低でも 1 + 3 = 4 ≧ 2
-        let mut rng = StdRng::seed_from_u64(0);
-        for _ in 0..1000 {
-            assert!(matches!(
-                attack(
-                    mind(17, 10),
-                    mind(10, 2),
-                    &[],
-                    &[],
-                    Check::SavingThrow,
-                    power_2d6(),
-                    &mut rng
-                ),
-                AttackResult::Hit { .. }
-            ));
+                );
+                assert!(expected.contains(&damage), "{check_result:?}: {damage}");
+            }
         }
     }
 

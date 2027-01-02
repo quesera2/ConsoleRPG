@@ -2,13 +2,14 @@
 //!
 //! 本番のマスター（`create_party_data` など）の数値や名前を調整してもテストが壊れないように、テストではこちらを使う。
 //! 本番に存在しない呪文や状態異常も、仕組みを確かめるために自由に作ってよい。
-use crate::game::condition::{AttackType, Condition, ConditionId, ConditionModifier};
+use crate::game::condition::{Condition, ConditionId, ConditionModifier};
 use crate::game::dice::D6;
 use crate::game::enemies::{Enemy, EnemyGroup, EnemyGroupId, EnemyId, EnemyType};
 use crate::game::party::{PartyData, PartyMemberId};
 use crate::game::skill::{
-    ActionTiming, AttackMethod, Check, Cost, DamageKind, Effect, GUARD_SKILL_ID,
-    NORMAL_ATTACK_SKILL_ID, Power, Skill, SkillId, TargetScope,
+    ActionTiming, AttackMethod, AttackType, Check, Cost, DamageKind, EffectKind, EffectTrigger,
+    GUARD_SKILL_ID, NORMAL_ATTACK_SKILL_ID, Power, ResistEffect, Skill, SkillEffect, SkillId,
+    TargetScope,
 };
 use crate::game::status::{Pool, Status, Vitals};
 use crate::game::weapon::Weapon;
@@ -26,7 +27,6 @@ pub(crate) const TEST_MAGE_ID: PartyMemberId = PartyMemberId(2);
 const TEST_WEAPON: Weapon = Weapon {
     name: "テスト武器",
     attack_method: AttackMethod {
-        check: Check::AttackRoll,
         power: Power {
             flat: 0,
             dice: D6,
@@ -102,17 +102,41 @@ pub(crate) const TEST_REDUCTION_SPELL_ID: SkillId = SkillId(104);
 pub(crate) const TEST_WEAPON_BOOST_SPELL_ID: SkillId = SkillId(105);
 /// 味方ひとりに [`TEST_MAGIC_BOOST_CONDITION_ID`] をかける呪文（MP 5）
 pub(crate) const TEST_MAGIC_BOOST_SPELL_ID: SkillId = SkillId(106);
+/// 回復してから [`TEST_REDUCTION_CONDITION_ID`] をかける、効果が2つの呪文（MP 5）
+pub(crate) const TEST_HEAL_AND_REDUCTION_SPELL_ID: SkillId = SkillId(107);
+/// 武器で攻撃し、当たったら抵抗判定（抵抗：消滅）をして [`TEST_REDUCTION_CONDITION_ID`] をかける技（MP 5）
+pub(crate) const TEST_ATTACK_AND_CONDITION_SKILL_ID: SkillId = SkillId(108);
+/// 敵ひとりに [`TEST_REDUCTION_CONDITION_ID`] をかける呪文（抵抗：短縮 2ターン、MP 5）
+pub(crate) const TEST_SHORTEN_SPELL_ID: SkillId = SkillId(109);
 
 fn test_skills() -> Vec<Skill> {
-    let attack_spell_effect = Effect::Damage {
-        check: Check::SavingThrow,
-        power: Power {
-            flat: 0,
-            dice: D6,
-            count: 2,
-            element: Some(DamageKind::Fire),
+    let attack_spell_effect = always(
+        Some(Check::SavingThrow {
+            on_resist: ResistEffect::Halve,
+        }),
+        EffectKind::Damage {
+            attack_type: AttackType::Magic,
+            power: Power {
+                flat: 0,
+                dice: D6,
+                count: 2,
+                element: Some(DamageKind::Fire),
+            },
         },
-    };
+    );
+    let heal_effect = always(
+        None,
+        EffectKind::Heal {
+            power: Power {
+                flat: 5,
+                dice: D6,
+                count: 1,
+                element: None,
+            },
+        },
+    );
+    let condition_effect =
+        |condition_id: ConditionId| always(None, EffectKind::Condition { condition_id });
     vec![
         Skill {
             id: NORMAL_ATTACK_SKILL_ID,
@@ -120,7 +144,7 @@ fn test_skills() -> Vec<Skill> {
             description: String::new(),
             cost: None,
             target: TargetScope::SingleOpponent,
-            effect: Effect::AttackMethod,
+            main_effects: vec![always(Some(Check::AttackRoll), EffectKind::AttackMethod)],
             message_format: "{actor_name}のテストこうげき！".to_string(),
             action_timing: ActionTiming::Main,
         },
@@ -130,9 +154,7 @@ fn test_skills() -> Vec<Skill> {
             description: String::new(),
             cost: None,
             target: TargetScope::Myself,
-            effect: Effect::Condition {
-                condition_id: TEST_GUARD_CONDITION_ID,
-            },
+            main_effects: vec![condition_effect(TEST_GUARD_CONDITION_ID)],
             message_format: "{actor_name}はテストぼうぎょをした！".to_string(),
             action_timing: ActionTiming::Setup,
         },
@@ -141,68 +163,109 @@ fn test_skills() -> Vec<Skill> {
             "テスト単体攻撃",
             5,
             TargetScope::SingleOpponent,
-            attack_spell_effect,
+            vec![attack_spell_effect],
         ),
         test_spell(
             TEST_GROUP_ATTACK_SPELL_ID,
             "テストグループ攻撃",
             10,
             TargetScope::OpponentGroup,
-            attack_spell_effect,
+            vec![attack_spell_effect],
         ),
         test_spell(
             TEST_HEAL_SPELL_ID,
             "テスト回復",
             5,
             TargetScope::SingleAlly,
-            Effect::Heal {
-                power: Power {
-                    flat: 5,
-                    dice: D6,
-                    count: 1,
-                    element: None,
-                },
-            },
+            vec![heal_effect],
         ),
         test_spell(
             TEST_REDUCTION_SPELL_ID,
             "テスト軽減",
             5,
             TargetScope::SingleAlly,
-            Effect::Condition {
-                condition_id: TEST_REDUCTION_CONDITION_ID,
-            },
+            vec![condition_effect(TEST_REDUCTION_CONDITION_ID)],
         ),
         test_spell(
             TEST_WEAPON_BOOST_SPELL_ID,
             "テスト武器強化",
             5,
             TargetScope::AllAllies,
-            Effect::Condition {
-                condition_id: TEST_WEAPON_BOOST_CONDITION_ID,
-            },
+            vec![condition_effect(TEST_WEAPON_BOOST_CONDITION_ID)],
         ),
         test_spell(
             TEST_MAGIC_BOOST_SPELL_ID,
             "テスト呪文強化",
             5,
             TargetScope::SingleAlly,
-            Effect::Condition {
-                condition_id: TEST_MAGIC_BOOST_CONDITION_ID,
-            },
+            vec![condition_effect(TEST_MAGIC_BOOST_CONDITION_ID)],
+        ),
+        test_spell(
+            TEST_HEAL_AND_REDUCTION_SPELL_ID,
+            "テスト回復と軽減",
+            5,
+            TargetScope::SingleAlly,
+            vec![heal_effect, condition_effect(TEST_REDUCTION_CONDITION_ID)],
+        ),
+        test_spell(
+            TEST_ATTACK_AND_CONDITION_SKILL_ID,
+            "テスト追加効果",
+            5,
+            TargetScope::SingleOpponent,
+            vec![
+                always(Some(Check::AttackRoll), EffectKind::AttackMethod),
+                SkillEffect {
+                    trigger: EffectTrigger::OnFirstSuccess,
+                    check: Some(Check::SavingThrow {
+                        on_resist: ResistEffect::Negate,
+                    }),
+                    kind: EffectKind::Condition {
+                        condition_id: TEST_REDUCTION_CONDITION_ID,
+                    },
+                },
+            ],
+        ),
+        test_spell(
+            TEST_SHORTEN_SPELL_ID,
+            "テスト短縮",
+            5,
+            TargetScope::SingleOpponent,
+            vec![always(
+                Some(Check::SavingThrow {
+                    on_resist: ResistEffect::Shorten(2),
+                }),
+                EffectKind::Condition {
+                    condition_id: TEST_REDUCTION_CONDITION_ID,
+                },
+            )],
         ),
     ]
 }
 
+/// ほかの効果の結果に関係なく、必ず判定する効果
+fn always(check: Option<Check>, kind: EffectKind) -> SkillEffect {
+    SkillEffect {
+        trigger: EffectTrigger::Always,
+        check,
+        kind,
+    }
+}
+
 /// MP を使い、メインプロセスで唱える呪文
-fn test_spell(id: SkillId, name: &str, mp: u32, target: TargetScope, effect: Effect) -> Skill {
+fn test_spell(
+    id: SkillId,
+    name: &str,
+    mp: u32,
+    target: TargetScope,
+    main_effects: Vec<SkillEffect>,
+) -> Skill {
     Skill {
         id,
         name: name.to_string(),
         description: String::new(),
         cost: Some(Cost::Mp(mp)),
         target,
-        effect,
+        main_effects,
         message_format: "{actor_name}は{skill_name}をとなえた！".to_string(),
         action_timing: ActionTiming::Main,
     }
@@ -225,6 +288,7 @@ pub(crate) fn test_conditions() -> Vec<Condition> {
             id: TEST_GUARD_CONDITION_ID,
             name: "テストぼうぎょ".to_string(),
             added_message_format: None,
+            reapplied_message_format: None,
             expired_message_format: None,
             modifiers: vec![ConditionModifier::Guard],
             duration: 1,
@@ -272,12 +336,13 @@ pub(crate) fn test_conditions() -> Vec<Condition> {
     ]
 }
 
-/// 3ターン続き、かかったとき・切れたときにメッセージが出る状態異常
+/// 3ターン続き、かかったとき・延びたとき・切れたときにメッセージが出る状態異常
 fn test_buff(id: ConditionId, name: &str, modifier: ConditionModifier) -> Condition {
     Condition {
         id,
         name: name.to_string(),
         added_message_format: Some("{actor_name}に{condition_name}がかかった！".to_string()),
+        reapplied_message_format: Some("{actor_name}の{condition_name}がのびた！".to_string()),
         expired_message_format: Some("{actor_name}の{condition_name}がきれた！".to_string()),
         modifiers: vec![modifier],
         duration: 3,

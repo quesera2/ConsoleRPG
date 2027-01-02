@@ -2,6 +2,7 @@ use crate::game::condition::{
     BLESSED_ARMOR_CONDITION_ID, ConditionId, GUARD_CONDITION_ID, HOLY_WEAPON_CONDITION_ID,
 };
 use crate::game::dice::{D6, Dice};
+use crate::game::skill::Check::AttackRoll;
 
 /// 通常攻撃のスキル ID
 pub(crate) const NORMAL_ATTACK_SKILL_ID: SkillId = SkillId(1);
@@ -30,7 +31,11 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "そうびした　ぶきで\nこうげきする".to_string(),
             cost: None,
             target: TargetScope::SingleOpponent,
-            effect: Effect::AttackMethod,
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: Some(AttackRoll),
+                kind: EffectKind::AttackMethod,
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}のこうげき！"),
             action_timing: ActionTiming::Main,
         },
@@ -40,9 +45,13 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みをまもって\nダメージを\nけいげんする".to_string(),
             cost: None,
             target: TargetScope::Myself,
-            effect: Effect::Condition {
-                condition_id: GUARD_CONDITION_ID,
-            },
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: None,
+                kind: EffectKind::Condition {
+                    condition_id: GUARD_CONDITION_ID,
+                },
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}はみをまもっている！"),
             action_timing: ActionTiming::Setup,
         },
@@ -52,15 +61,21 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "てき１たいに\nひのやをとばし\nこうげきする".to_string(),
             cost: Some(Cost::Mp(4)),
             target: TargetScope::SingleOpponent,
-            effect: Effect::Damage {
-                check: Check::SavingThrow,
-                power: Power {
-                    flat: 0,
-                    dice: D6,
-                    count: 2,
-                    element: Some(DamageKind::Fire),
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: Some(Check::SavingThrow {
+                    on_resist: ResistEffect::Halve,
+                }),
+                kind: EffectKind::Damage {
+                    attack_type: AttackType::Magic,
+                    power: Power {
+                        flat: 0,
+                        dice: D6,
+                        count: 2,
+                        element: Some(DamageKind::Fire),
+                    },
                 },
-            },
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
         },
@@ -70,15 +85,21 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "てきグループを\nしびれさせて\nこうげきする".to_string(),
             cost: Some(Cost::Mp(11)),
             target: TargetScope::OpponentGroup,
-            effect: Effect::Damage {
-                check: Check::SavingThrow,
-                power: Power {
-                    flat: 0,
-                    dice: D6,
-                    count: 2,
-                    element: Some(DamageKind::Lightning),
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: Some(Check::SavingThrow {
+                    on_resist: ResistEffect::Halve,
+                }),
+                kind: EffectKind::Damage {
+                    attack_type: AttackType::Magic,
+                    power: Power {
+                        flat: 0,
+                        dice: D6,
+                        count: 2,
+                        element: Some(DamageKind::Lightning),
+                    },
                 },
-            },
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
         },
@@ -88,14 +109,18 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みかたひとりの\nきずを　すこし\nちりょうする".to_string(),
             cost: Some(Cost::Mp(8)),
             target: TargetScope::SingleAlly,
-            effect: Effect::Heal {
-                power: Power {
-                    flat: 5,
-                    dice: D6,
-                    count: 1,
-                    element: Some(DamageKind::Holy),
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: None,
+                kind: EffectKind::Heal {
+                    power: Power {
+                        flat: 5,
+                        dice: D6,
+                        count: 1,
+                        element: Some(DamageKind::Holy),
+                    },
                 },
-            },
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
         },
@@ -105,9 +130,13 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みかたひとりの\nぼうぐを\nきょうかする".to_string(),
             cost: Some(Cost::Mp(4)),
             target: TargetScope::SingleAlly,
-            effect: Effect::Condition {
-                condition_id: BLESSED_ARMOR_CONDITION_ID,
-            },
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: None,
+                kind: EffectKind::Condition {
+                    condition_id: BLESSED_ARMOR_CONDITION_ID,
+                },
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
         },
@@ -117,9 +146,13 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みかたすべての\nぶきを\nきょうかする".to_string(),
             cost: Some(Cost::Mp(9)),
             target: TargetScope::AllAllies,
-            effect: Effect::Condition {
-                condition_id: HOLY_WEAPON_CONDITION_ID,
-            },
+            main_effects: vec![SkillEffect {
+                trigger: EffectTrigger::Always,
+                check: None,
+                kind: EffectKind::Condition {
+                    condition_id: HOLY_WEAPON_CONDITION_ID,
+                },
+            }],
             message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
             action_timing: ActionTiming::Main,
         },
@@ -161,7 +194,18 @@ pub(super) enum Check {
     /// 命中判定
     AttackRoll,
     /// 抵抗判定
-    SavingThrow,
+    SavingThrow { on_resist: ResistEffect },
+}
+
+/// 抵抗時の効果
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum ResistEffect {
+    /// 抵抗：半減（ダメージが半分になる）
+    Halve,
+    /// 抵抗：短縮（効果ターン数が減る）
+    Shorten(u32),
+    /// 抵抗：消滅（何も起きない）
+    Negate,
 }
 
 /// 威力
@@ -177,22 +221,54 @@ pub(super) struct Power {
     pub(super) element: Option<DamageKind>,
 }
 
-/// 攻撃手段（判定・威力・属性）
+/// 攻撃手段
 ///
 /// 味方は装備した武器から、敵は種族のデータから得る
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) struct AttackMethod {
-    pub(super) check: Check,
     pub(super) power: Power,
 }
 
-/// スキル効果
+/// スキルが発動する条件
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum EffectTrigger {
+    /// 常に発動
+    Always,
+    /// 最初の効果が有効な場合に発動
+    OnFirstSuccess,
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) struct SkillEffect {
+    /// 発動条件
+    pub(super) trigger: EffectTrigger,
+    /// 判定方法、None の場合は必中
+    pub(super) check: Option<Check>,
+    /// スキル効果
+    pub(super) kind: EffectKind,
+}
+
+/// 攻撃種別
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(super) enum Effect {
+pub(super) enum AttackType {
+    /// 武器
+    Weapon,
+    /// 魔法
+    Magic,
+    /// すべて
+    All,
+}
+
+/// スキル効果の種別
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(super) enum EffectKind {
     /// 攻撃手段に依存した攻撃
     AttackMethod,
     /// スキル固定ダメージ攻撃
-    Damage { check: Check, power: Power },
+    Damage {
+        attack_type: AttackType,
+        power: Power,
+    },
     /// 回復
     Heal { power: Power },
     /// 状態異常
@@ -236,7 +312,7 @@ pub(crate) struct Skill {
     pub(crate) description: String,
     pub(crate) cost: Option<Cost>,
     pub(crate) target: TargetScope,
-    pub(super) effect: Effect,
+    pub(super) main_effects: Vec<SkillEffect>,
     pub(super) message_format: String,
     pub(super) action_timing: ActionTiming,
 }
@@ -253,7 +329,7 @@ impl Skill {
 mod tests {
     use super::*;
 
-    /// 書式だけを指定したスキル（ほかの項目はこうげきと同じ）
+    /// 書式だけを指定したスキル
     fn skill_with_format(message_format: String) -> Skill {
         Skill {
             id: SkillId(99),
@@ -261,7 +337,7 @@ mod tests {
             description: String::new(),
             cost: None,
             target: TargetScope::SingleOpponent,
-            effect: Effect::AttackMethod,
+            main_effects: vec![],
             message_format,
             action_timing: ActionTiming::Main,
         }
