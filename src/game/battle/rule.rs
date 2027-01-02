@@ -139,9 +139,13 @@ fn weapon_attack<T: Rng>(
 ) -> AttackResult {
     let hit_bonus = actor_status.hit_bonus();
     let dodge = target_status.dodge();
-    let damage_result = |roll, rng: &mut T| {
+    let damage_result = |is_critical, rng: &mut T| {
         let base_damage = weapon_damage(
-            roll,
+            if is_critical {
+                power.roll_critical(rng)
+            } else {
+                power.roll(rng)
+            },
             actor_status.attack_bonus(),
             target_status.damage_reduction(),
         );
@@ -153,13 +157,14 @@ fn weapon_attack<T: Rng>(
     };
     // 攻撃判定
     match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
-        AttackRollResult::Miss => AttackResult::Miss,
-        AttackRollResult::Hit => AttackResult::Hit {
-            damage: damage_result(power.roll(rng), rng),
+        CheckResult::Miss => AttackResult::Miss,
+        CheckResult::Hit => AttackResult::Hit {
+            damage: damage_result(false, rng),
         },
-        AttackRollResult::CriticalHit => AttackResult::CriticalHit {
-            damage: damage_result(power.roll_critical(rng), rng),
+        CheckResult::CriticalHit => AttackResult::CriticalHit {
+            damage: damage_result(true, rng),
         },
+        CheckResult::Resist => unreachable!("物理攻撃は抵抗されない"),
     }
 }
 
@@ -175,20 +180,26 @@ fn spell_attack<T: Rng>(
     let spell_resistance = target_status.spell_resistance();
     // 抵抗判定
     let casting_result = casting_roll(D6.roll_times(rng, 2), spellcasting_bonus, spell_resistance);
-    let base_damage = spell_damage(power.roll(rng));
-    let is_resisted = match casting_result {
-        CastingRollResult::Resist => true,
-        CastingRollResult::Hit => false,
+
+    let damage_result = |is_resisted, rng: &mut T| {
+        let base_damage = spell_damage(power.roll(rng));
+        DamageResult::new(AttackType::Magic)
+            .apply_base_damage(power.element, base_damage)
+            .apply_actor_modifiers(actor_modifiers, rng)
+            .apply_target_modifiers(target_modifiers, rng)
+            .apply_resisted(is_resisted)
+            .compute_damage(0)
     };
-    let damage = DamageResult::new(AttackType::Magic)
-        .apply_base_damage(power.element, base_damage)
-        .apply_actor_modifiers(actor_modifiers, rng)
-        .apply_target_modifiers(target_modifiers, rng)
-        .apply_resisted(is_resisted)
-        .compute_damage(0);
     match casting_result {
-        CastingRollResult::Resist => AttackResult::Resist { damage },
-        CastingRollResult::Hit => AttackResult::Hit { damage },
+        CheckResult::Resist => AttackResult::Resist {
+            damage: damage_result(true, rng),
+        },
+        CheckResult::Hit => AttackResult::Hit {
+            damage: damage_result(false, rng),
+        },
+        CheckResult::CriticalHit | CheckResult::Miss => {
+            unreachable!("魔法攻撃は必中でクリティカルしない")
+        }
     }
 }
 
@@ -397,19 +408,33 @@ impl Status {
 
 /// 攻撃判定の結果
 #[derive(PartialEq, Debug)]
-enum AttackRollResult {
+enum CheckResult {
     Miss,
     Hit,
+    Resist,
     CriticalHit,
 }
 
 /// 攻撃判定ロール、`roll` は 2d6 の出目の合計
-fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> AttackRollResult {
+fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> CheckResult {
     match roll {
-        FUMBLE => AttackRollResult::Miss,
-        CRITICAL => AttackRollResult::CriticalHit,
-        _ if roll + hit_bonus.0 >= dodge.0 => AttackRollResult::Hit,
-        _ => AttackRollResult::Miss,
+        FUMBLE => CheckResult::Miss,
+        CRITICAL => CheckResult::CriticalHit,
+        _ if roll + hit_bonus.0 >= dodge.0 => CheckResult::Hit,
+        _ => CheckResult::Miss,
+    }
+}
+
+/// 魔法行使 ロール、`roll` は 2d6 の出目の合計
+fn casting_roll(
+    roll: i32,
+    spellcasting_bonus: SpellcastingBonus,
+    spell_resistance: SpellResistance,
+) -> CheckResult {
+    if roll + spellcasting_bonus.0 >= spell_resistance.0 {
+        CheckResult::Hit
+    } else {
+        CheckResult::Resist
     }
 }
 
@@ -418,26 +443,6 @@ fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> AttackRollResult
 /// 負になっても、追加ダメージを減らさないように 0 で止める
 fn weapon_damage(roll: i32, attack_bonus: AttackBonus, damage_reduction: DamageReduction) -> i32 {
     (roll + attack_bonus.0 - damage_reduction.0).max(0)
-}
-
-/// 魔法行使判定の結果
-#[derive(Copy, Clone, PartialEq, Debug)]
-enum CastingRollResult {
-    Resist,
-    Hit,
-}
-
-/// 魔法行使 ロール、`roll` は 2d6 の出目の合計
-fn casting_roll(
-    roll: i32,
-    spellcasting_bonus: SpellcastingBonus,
-    spell_resistance: SpellResistance,
-) -> CastingRollResult {
-    if roll + spellcasting_bonus.0 >= spell_resistance.0 {
-        CastingRollResult::Hit
-    } else {
-        CastingRollResult::Resist
-    }
 }
 
 /// 呪文そのもののダメージ計算、`roll` は [`Power`] を振った結果
@@ -456,9 +461,9 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use rule::{
-        AttackBonus, AttackResult, AttackRollResult, CastingRollResult, DamageReduction,
-        DamageResult, Dodge, HitBonus, InitiativeRoll, SpellResistance, SpellcastingBonus, attack,
-        attack_roll, casting_roll, heal, initiative, spell_damage, weapon_damage,
+        AttackBonus, AttackResult, CheckResult, DamageReduction, DamageResult, Dodge, HitBonus,
+        InitiativeRoll, SpellResistance, SpellcastingBonus, attack, attack_roll, casting_roll,
+        heal, initiative, spell_damage, weapon_damage,
     };
     use std::cmp::Ordering;
 
@@ -527,7 +532,7 @@ mod tests {
         // 2 + 10 = 12 は回避 7 を超えるが、1ゾロなので外れ
         assert!(matches!(
             attack_roll(2, HitBonus(10), Dodge(7)),
-            AttackRollResult::Miss
+            CheckResult::Miss
         ));
     }
 
@@ -536,7 +541,7 @@ mod tests {
         // 12 + 0 = 12 は回避 20 に届かないが、6ゾロなので当たり
         assert!(matches!(
             attack_roll(12, HitBonus(0), Dodge(20)),
-            AttackRollResult::CriticalHit
+            CheckResult::CriticalHit
         ));
     }
 
@@ -545,7 +550,7 @@ mod tests {
         // 7 + 1 = 8 は回避 8 ちょうど
         assert!(matches!(
             attack_roll(7, HitBonus(1), Dodge(8)),
-            AttackRollResult::Hit
+            CheckResult::Hit
         ));
     }
 
@@ -554,7 +559,7 @@ mod tests {
         // 7 + 1 = 8 は回避 9 に1足りない
         assert!(matches!(
             attack_roll(7, HitBonus(1), Dodge(9)),
-            AttackRollResult::Miss
+            CheckResult::Miss
         ));
     }
 
@@ -563,7 +568,7 @@ mod tests {
         // 8 - 1 = 7 は回避 8 に届かない。修正値を足さずに比べると当たってしまう
         assert!(matches!(
             attack_roll(8, HitBonus(-1), Dodge(8)),
-            AttackRollResult::Miss
+            CheckResult::Miss
         ));
     }
 
@@ -1070,7 +1075,7 @@ mod tests {
         // 5 + 1 = 6 は抵抗値 6 ちょうど
         assert_eq!(
             casting_roll(5, SpellcastingBonus(1), SpellResistance(6)),
-            CastingRollResult::Hit
+            CheckResult::Hit
         );
     }
 
@@ -1079,7 +1084,7 @@ mod tests {
         // 5 + 0 = 5 は抵抗値 6 に1足りない
         assert_eq!(
             casting_roll(5, SpellcastingBonus(0), SpellResistance(6)),
-            CastingRollResult::Resist
+            CheckResult::Resist
         );
     }
 
@@ -1088,7 +1093,7 @@ mod tests {
         // 7 - 2 = 5 は抵抗値 6 に届かない。修正値を足さずに比べると効いてしまう
         assert_eq!(
             casting_roll(7, SpellcastingBonus(-2), SpellResistance(6)),
-            CastingRollResult::Resist
+            CheckResult::Resist
         );
     }
 
@@ -1097,7 +1102,7 @@ mod tests {
         // 2 + 10 = 12 ≧ 6。命中判定と違い、1ゾロでも外れにならない
         assert_eq!(
             casting_roll(2, SpellcastingBonus(10), SpellResistance(6)),
-            CastingRollResult::Hit
+            CheckResult::Hit
         );
     }
 
@@ -1106,7 +1111,7 @@ mod tests {
         // 12 + 0 = 12 < 20。命中判定と違い、6ゾロでも必ず効くわけではない
         assert_eq!(
             casting_roll(12, SpellcastingBonus(0), SpellResistance(20)),
-            CastingRollResult::Resist
+            CheckResult::Resist
         );
     }
 
