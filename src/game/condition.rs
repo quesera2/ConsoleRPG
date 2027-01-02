@@ -55,7 +55,7 @@ pub(crate) fn create_conditions() -> Vec<Condition> {
                 power: Power {
                     flat: 0,
                     dice: D6,
-                    count: 2,
+                    count: 1,
                     element: Some(DamageKind::Holy),
                 },
             }],
