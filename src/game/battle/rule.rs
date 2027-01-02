@@ -1,5 +1,5 @@
 use crate::game::condition::{AttackType, ConditionModifier};
-use crate::game::dice::{D20, D6};
+use crate::game::dice::D20;
 use crate::game::skill::{Check, DamageKind, Power};
 use crate::game::status::Status;
 use crate::game::world::Side;
@@ -7,9 +7,6 @@ use rand::{Rng, RngExt, distr::weighted::WeightedIndex};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::iter::successors;
-
-const FUMBLE: i32 = 2;
-const CRITICAL: i32 = 12;
 
 /// 敵から狙われる係数、1, 0.6^2, 0.6^2...と減衰する
 const TARGET_RATIO: f64 = 0.6;
@@ -156,7 +153,15 @@ fn weapon_attack<T: Rng>(
             .compute_damage(1)
     };
     // 攻撃判定
-    match attack_roll(D6.roll_times(rng, 2), hit_bonus, dodge) {
+    let fumble_threshold = 1;
+    let critical_threshold = 20;
+    match attack_roll(
+        D20.roll_times(rng, 1),
+        hit_bonus,
+        dodge,
+        fumble_threshold,
+        critical_threshold,
+    ) {
         CheckResult::Miss => AttackResult::Miss,
         CheckResult::Hit => AttackResult::Hit {
             damage: damage_result(false, rng),
@@ -179,7 +184,7 @@ fn spell_attack<T: Rng>(
     let spellcasting_bonus = actor_status.spellcasting_bonus();
     let spell_resistance = target_status.spell_resistance();
     // 抵抗判定
-    let casting_result = casting_roll(D6.roll_times(rng, 2), spellcasting_bonus, spell_resistance);
+    let casting_result = casting_roll(D20.roll_times(rng, 1), spellcasting_bonus, spell_resistance);
 
     let damage_result = |is_resisted, rng: &mut T| {
         let base_damage = spell_damage(power.roll(rng));
@@ -416,12 +421,21 @@ enum CheckResult {
 }
 
 /// 攻撃判定ロール、`roll` は 2d6 の出目の合計
-fn attack_roll(roll: i32, hit_bonus: HitBonus, dodge: Dodge) -> CheckResult {
-    match roll {
-        FUMBLE => CheckResult::Miss,
-        CRITICAL => CheckResult::CriticalHit,
-        _ if roll + hit_bonus.0 >= dodge.0 => CheckResult::Hit,
-        _ => CheckResult::Miss,
+fn attack_roll(
+    roll: i32,
+    hit_bonus: HitBonus,
+    dodge: Dodge,
+    fumble_threshold: i32,
+    critical_threshold: i32,
+) -> CheckResult {
+    if roll <= fumble_threshold {
+        CheckResult::Miss
+    } else if roll >= critical_threshold {
+        CheckResult::CriticalHit
+    } else if roll + hit_bonus.0 >= dodge.0 {
+        CheckResult::Hit
+    } else {
+        CheckResult::Miss
     }
 }
 
@@ -529,27 +543,33 @@ mod tests {
 
     #[test]
     fn fumble_misses_even_with_high_bonus() {
-        // 2 + 10 = 12 は回避 7 を超えるが、1ゾロなので外れ
-        assert!(matches!(
-            attack_roll(2, HitBonus(10), Dodge(7)),
-            CheckResult::Miss
-        ));
+        // 修正値を足せば回避 7 を超えるが、ファンブルの値以下の出目なので外れ
+        for (roll, fumble_threshold) in [(1, 1), (3, 3), (2, 3)] {
+            assert_eq!(
+                attack_roll(roll, HitBonus(10), Dodge(7), fumble_threshold, 20),
+                CheckResult::Miss,
+                "roll={roll}, fumble_threshold={fumble_threshold}"
+            );
+        }
     }
 
     #[test]
     fn critical_hits_even_against_high_dodge() {
-        // 12 + 0 = 12 は回避 20 に届かないが、6ゾロなので当たり
-        assert!(matches!(
-            attack_roll(12, HitBonus(0), Dodge(20)),
-            CheckResult::CriticalHit
-        ));
+        // 回避 30 には届かないが、クリティカルの値以上の出目なので当たり
+        for (roll, critical_threshold) in [(20, 20), (18, 18), (19, 18)] {
+            assert_eq!(
+                attack_roll(roll, HitBonus(0), Dodge(30), 1, critical_threshold),
+                CheckResult::CriticalHit,
+                "roll={roll}, critical_threshold={critical_threshold}"
+            );
+        }
     }
 
     #[test]
     fn total_equal_to_dodge_hits() {
         // 7 + 1 = 8 は回避 8 ちょうど
         assert!(matches!(
-            attack_roll(7, HitBonus(1), Dodge(8)),
+            attack_roll(7, HitBonus(1), Dodge(8), 1, 20),
             CheckResult::Hit
         ));
     }
@@ -558,7 +578,7 @@ mod tests {
     fn total_one_below_dodge_misses() {
         // 7 + 1 = 8 は回避 9 に1足りない
         assert!(matches!(
-            attack_roll(7, HitBonus(1), Dodge(9)),
+            attack_roll(7, HitBonus(1), Dodge(9), 1, 20),
             CheckResult::Miss
         ));
     }
@@ -567,7 +587,7 @@ mod tests {
     fn negative_bonus_lowers_total() {
         // 8 - 1 = 7 は回避 8 に届かない。修正値を足さずに比べると当たってしまう
         assert!(matches!(
-            attack_roll(8, HitBonus(-1), Dodge(8)),
+            attack_roll(8, HitBonus(-1), Dodge(8), 1, 20),
             CheckResult::Miss
         ));
     }
@@ -985,7 +1005,7 @@ mod tests {
 
     #[test]
     fn attack_produces_every_result() {
-        // スライムに対しては 1ゾロ以外すべて当たる（2 + 2 ≧ 1）ので、外れも出ることで出目が判定に使われていると確かめる
+        // スライムに対しては 1 以外の出目ならすべて当たる（2 + 2 ≧ 1）ので、外れも出ることでファンブルがあると確かめる
         let mut rng = StdRng::seed_from_u64(0);
         let results: Vec<AttackResult> = (0..1000)
             .map(|_| {
@@ -1099,18 +1119,18 @@ mod tests {
 
     #[test]
     fn casting_roll_has_no_fumble() {
-        // 2 + 10 = 12 ≧ 6。命中判定と違い、1ゾロでも外れにならない
+        // 1 + 10 = 11 ≧ 6。命中判定と違い、出目が 1 でも外れにならない
         assert_eq!(
-            casting_roll(2, SpellcastingBonus(10), SpellResistance(6)),
+            casting_roll(1, SpellcastingBonus(10), SpellResistance(6)),
             CheckResult::Hit
         );
     }
 
     #[test]
     fn casting_roll_has_no_critical() {
-        // 12 + 0 = 12 < 20。命中判定と違い、6ゾロでも必ず効くわけではない
+        // 20 + 0 = 20 < 30。命中判定と違い、出目が 20 でも必ず効くわけではない
         assert_eq!(
-            casting_roll(12, SpellcastingBonus(0), SpellResistance(20)),
+            casting_roll(20, SpellcastingBonus(0), SpellResistance(30)),
             CheckResult::Resist
         );
     }
@@ -1168,7 +1188,7 @@ mod tests {
         actor_modifiers: &[ConditionModifier],
         target_modifiers: &[ConditionModifier],
     ) -> u32 {
-        // INT 1（−5）では 6ゾロでも 12 − 5 = 7 で、WIS 30 の抵抗値 16 に届かない
+        // INT 1（−5）では出目が 20 でも 20 − 5 = 15 で、WIS 30 の抵抗値 16 に届かない
         let result = attack(
             mind(1, 10),
             mind(10, 30),
@@ -1250,7 +1270,7 @@ mod tests {
 
     #[test]
     fn spell_attack_produces_both_results() {
-        // 2d6 + 0 ≧ 6 は約72%なので、効く場合も抵抗される場合も出る
+        // d20 + 0 ≧ 6 は 75% なので、効く場合も抵抗される場合も出る
         let mut rng = StdRng::seed_from_u64(0);
         let results: Vec<AttackResult> = (0..1000)
             .map(|_| {
@@ -1279,7 +1299,7 @@ mod tests {
 
     #[test]
     fn spell_attack_always_hits_when_resistance_is_too_low() {
-        // けんじゃ（INT 17 → +3）からスライム（WIS 2 → 抵抗値 2）へ：最低でも 2 + 3 = 5 ≧ 2
+        // けんじゃ（INT 17 → +3）からスライム（WIS 2 → 抵抗値 2）へ：最低でも 1 + 3 = 4 ≧ 2
         let mut rng = StdRng::seed_from_u64(0);
         for _ in 0..1000 {
             assert!(matches!(
