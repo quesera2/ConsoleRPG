@@ -116,21 +116,40 @@ pub(crate) fn check_battle_result(world: &World) -> Option<BattleResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::condition::{
-        ActiveCondition, BLESSED_ARMOR_CONDITION_ID, GUARD_CONDITION_ID, create_conditions,
+    use crate::game::condition::ActiveCondition;
+    use crate::game::skill::GUARD_SKILL_ID;
+    use crate::game::test_data::{
+        TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID, TEST_GUARD_CONDITION_ID, TEST_MAGE_ID,
+        TEST_REDUCTION_CONDITION_ID, test_world,
     };
-    use crate::game::enemies::create_one_enemy_group;
-    use crate::game::party::create_party_data;
-    use crate::game::skill::{FIRE_BOLT_SKILL_ID, GUARD_SKILL_ID, create_skills};
     use rand::SeedableRng;
 
-    fn world() -> World {
-        World::new(
-            create_party_data(),
-            create_skills(),
-            create_conditions(),
-            create_one_enemy_group(),
-        )
+    // --- turn_resolver のテストと共通のヘルパー ---
+
+    /// 表示するメッセージの一覧（イベントの順）
+    pub(super) fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Message { text } => Some(text.as_str()),
+                BattleEvent::Effect { .. } | BattleEvent::ClearAll | BattleEvent::ClearDetails => {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// 効果の一覧（イベントの順）
+    pub(super) fn effects(events: &VecDeque<BattleEvent>) -> Vec<MessageEffect> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                BattleEvent::Effect { effect } => Some(*effect),
+                BattleEvent::Message { .. } | BattleEvent::ClearAll | BattleEvent::ClearDetails => {
+                    None
+                }
+            })
+            .collect()
     }
 
     // --- 勝敗判定 ---
@@ -156,7 +175,7 @@ mod tests {
 
     #[test]
     fn battle_continues_while_both_sides_alive() {
-        let world = world();
+        let world = test_world();
 
         assert!(check_battle_result(&world).is_none());
     }
@@ -164,7 +183,7 @@ mod tests {
     #[test]
     fn battle_continues_while_any_enemy_alive() {
         // 先頭以外の敵が1体だけ生きていても続行する
-        let mut world = world();
+        let mut world = test_world();
         defeat_all_enemies(&mut world);
         world.state.enemy_groups[0].enemies[2].is_dead = false;
 
@@ -173,7 +192,7 @@ mod tests {
 
     #[test]
     fn battle_continues_while_any_member_alive() {
-        let mut world = world();
+        let mut world = test_world();
         defeat_all_members(&mut world);
         world.state.party_members[1].is_dead = false;
 
@@ -182,7 +201,7 @@ mod tests {
 
     #[test]
     fn battle_is_won_when_all_enemies_defeated() {
-        let mut world = world();
+        let mut world = test_world();
         defeat_all_enemies(&mut world);
 
         assert!(matches!(
@@ -193,7 +212,7 @@ mod tests {
 
     #[test]
     fn battle_is_lost_when_all_members_defeated() {
-        let mut world = world();
+        let mut world = test_world();
         defeat_all_members(&mut world);
 
         assert!(matches!(
@@ -204,7 +223,7 @@ mod tests {
 
     #[test]
     fn lose_takes_priority_when_both_sides_defeated() {
-        let mut world = world();
+        let mut world = test_world();
         defeat_all_members(&mut world);
         defeat_all_enemies(&mut world);
 
@@ -216,28 +235,25 @@ mod tests {
 
     // --- ターンの解決とクリンナップ ---
 
-    const HERO: PartyMemberId = PartyMemberId(1);
-    const SAGE: PartyMemberId = PartyMemberId(2);
-
-    /// ゆうしゃに、このターンで切れるブレスドアーマーがかかっている World
+    /// テスト戦士に、このターンで切れるテスト軽減がかかっている World
     fn world_with_expiring_condition() -> World {
-        let mut world = world();
+        let mut world = test_world();
         world
             .state
-            .conditions_mut(HERO.into())
+            .conditions_mut(TEST_FIGHTER_ID.into())
             .expect("存在するユニットを指定している")
             .push(ActiveCondition {
-                id: BLESSED_ARMOR_CONDITION_ID,
+                id: TEST_REDUCTION_CONDITION_ID,
                 remaining_turns: 1,
             });
         world
     }
 
-    /// けんじゃがファイアボルト（必ず 2〜12 のダメージ）を唱えるターンを解決する
-    fn resolve_fire_bolt_turn(world: &World, seed: u64) -> VecDeque<BattleEvent> {
+    /// テスト魔法使いがテスト単体攻撃（必ず 2〜12 のダメージ）を唱えるターンを解決する
+    fn resolve_attack_spell_turn(world: &World, seed: u64) -> VecDeque<BattleEvent> {
         let action = GameAction {
-            actor: SAGE.into(),
-            skill_id: FIRE_BOLT_SKILL_ID,
+            actor: TEST_MAGE_ID.into(),
+            skill_id: TEST_ATTACK_SPELL_ID,
             selection: Selection::EnemyGroup(EnemyGroupId(0)),
         };
         resolve_turn(world, &[action], &mut StdRng::seed_from_u64(seed))
@@ -262,9 +278,9 @@ mod tests {
 
     #[test]
     fn turn_ends_with_cleanup_while_battle_continues() {
-        // スライムの HP は 15 なので、ファイアボルト1発では決着しない
+        // テスト敵の HP は 30 なので、呪文1発では決着しない
         for seed in 0..20 {
-            let events = resolve_fire_bolt_turn(&world_with_expiring_condition(), seed);
+            let events = resolve_attack_spell_turn(&world_with_expiring_condition(), seed);
 
             assert!(matches!(
                 last_effect(&events),
@@ -276,7 +292,7 @@ mod tests {
 
     #[test]
     fn cleanup_is_skipped_when_battle_is_finished() {
-        // 残り1体の HP を 1 にして、ファイアボルトで必ず決着させる
+        // 残り1体の HP を 1 にして、呪文で必ず決着させる
         let mut world = world_with_expiring_condition();
         for id in [1, 2] {
             world.state.apply(MessageEffect::Defeat {
@@ -285,11 +301,11 @@ mod tests {
         }
         world.state.apply(MessageEffect::Damage {
             unit: EnemyId(0).into(),
-            amount: 14,
+            amount: 29,
         });
 
         for seed in 0..20 {
-            let events = resolve_fire_bolt_turn(&world, seed);
+            let events = resolve_attack_spell_turn(&world, seed);
 
             assert!(matches!(
                 last_effect(&events),
@@ -308,36 +324,16 @@ mod tests {
             selection: Selection::MySelf,
         };
         resolve_turn(
-            &world(),
-            &[guard(HERO), guard(SAGE)],
+            &test_world(),
+            &[guard(TEST_FIGHTER_ID), guard(TEST_MAGE_ID)],
             &mut StdRng::seed_from_u64(seed),
         )
-    }
-
-    fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
-        events
-            .iter()
-            .filter_map(|e| match e {
-                BattleEvent::Message { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn effects(events: &VecDeque<BattleEvent>) -> Vec<MessageEffect> {
-        events
-            .iter()
-            .filter_map(|e| match e {
-                BattleEvent::Effect { effect } => Some(*effect),
-                _ => None,
-            })
-            .collect()
     }
 
     fn guard_update(member: PartyMemberId, remaining_turns: u32) -> MessageEffect {
         MessageEffect::UpdateCondition {
             unit: member.into(),
-            id: GUARD_CONDITION_ID,
+            id: TEST_GUARD_CONDITION_ID,
             remaining_turns,
         }
     }
@@ -349,8 +345,8 @@ mod tests {
             let texts = texts(&events);
 
             for message in [
-                "ゆうしゃはみをまもっている！",
-                "けんじゃはみをまもっている！",
+                "テスト戦士はテストぼうぎょをした！",
+                "テスト魔法使いはテストぼうぎょをした！",
             ] {
                 assert_eq!(texts.iter().filter(|t| **t == message).count(), 1);
             }
@@ -367,13 +363,16 @@ mod tests {
         assert_eq!(
             texts(&events)[..2],
             [
-                "ゆうしゃはみをまもっている！",
-                "けんじゃはみをまもっている！"
+                "テスト戦士はテストぼうぎょをした！",
+                "テスト魔法使いはテストぼうぎょをした！"
             ]
         );
         assert_eq!(
             effects(&events)[..2],
-            [guard_update(HERO, 1), guard_update(SAGE, 1)]
+            [
+                guard_update(TEST_FIGHTER_ID, 1),
+                guard_update(TEST_MAGE_ID, 1)
+            ]
         );
     }
 
@@ -383,7 +382,7 @@ mod tests {
             let effects = effects(&resolve_guard_turn(seed));
 
             // 倒れていなければ、クリンナップで外れる
-            for member in [HERO, SAGE] {
+            for member in [TEST_FIGHTER_ID, TEST_MAGE_ID] {
                 let expired = effects.contains(&guard_update(member, 0));
                 let defeated = effects.contains(&MessageEffect::Defeat {
                     unit: member.into(),

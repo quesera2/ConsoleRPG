@@ -446,31 +446,15 @@ impl<'a> TurnResolver<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::battle::Selection;
-    use crate::game::condition::{
-        ActiveCondition, BLESSED_ARMOR_CONDITION_ID, GUARD_CONDITION_ID, HOLY_WEAPON_CONDITION_ID,
-        create_conditions,
-    };
-    use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
-    use crate::game::party::create_party_data;
-    use crate::game::skill::{
-        BLESSED_ARMOR_SKILL_ID, CURE_WOUNDS_SKILL_ID, FIRE_BOLT_SKILL_ID, HOLY_WEAPON_SKILL_ID,
-        NORMAL_ATTACK_SKILL_ID, SkillId, THUNDER_WAVE_SKILL_ID, create_skills,
+    use crate::game::battle::tests::{effects, texts};
+    use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, SkillId};
+    use crate::game::test_data::{
+        TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID, TEST_GROUP_ATTACK_SPELL_ID, TEST_GUARD_CONDITION_ID,
+        TEST_HEAL_SPELL_ID, TEST_MAGE_ID, TEST_MAGIC_BOOST_SPELL_ID, TEST_REDUCTION_CONDITION_ID,
+        TEST_REDUCTION_SPELL_ID, TEST_WEAPON_BOOST_CONDITION_ID, TEST_WEAPON_BOOST_SPELL_ID,
+        test_world, test_world_with_two_groups,
     };
     use rand::SeedableRng;
-
-    /// ゆうしゃ（ID 1、INT 8）とけんじゃ（ID 2、INT 17）、スライム3体（グループ 0、WIS 2）
-    fn world() -> World {
-        World::new(
-            create_party_data(),
-            create_skills(),
-            create_conditions(),
-            create_one_enemy_group(),
-        )
-    }
-
-    const HERO: PartyMemberId = PartyMemberId(1);
-    const SAGE: PartyMemberId = PartyMemberId(2);
 
     /// 先頭の敵グループを狙う行動
     fn action(actor: PartyMemberId, skill_id: SkillId) -> GameAction {
@@ -479,16 +463,6 @@ mod tests {
             skill_id,
             selection: Selection::EnemyGroup(EnemyGroupId(0)),
         }
-    }
-
-    /// スライム3体のグループを2つ（グループ ID 0・1、敵の ID は 0〜2 と 10〜12）
-    fn two_groups_world() -> World {
-        World::new(
-            create_party_data(),
-            create_skills(),
-            create_conditions(),
-            create_two_enemy_groups(),
-        )
     }
 
     /// 指定したグループを狙う行動
@@ -505,7 +479,7 @@ mod tests {
 
     /// 1つの行動だけを解決して、積まれたイベントを返す
     fn resolve_one(action: GameAction, seed: u64) -> VecDeque<BattleEvent> {
-        resolve_in(world(), action, seed)
+        resolve_in(test_world(), action, seed)
     }
 
     /// 指定した World で1つの行動だけを解決して、積まれたイベントを返す
@@ -545,69 +519,51 @@ mod tests {
             .collect()
     }
 
-    fn texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
-        events
-            .iter()
-            .filter_map(|e| match e {
-                BattleEvent::Message { text, .. } => Some(text.as_str()),
-                BattleEvent::Effect { .. } | BattleEvent::ClearAll | BattleEvent::ClearDetails => {
-                    None
-                }
-            })
-            .collect()
-    }
-
     #[test]
     fn normal_attack_message_uses_actor_name() {
-        let events = resolve_one(action(HERO, NORMAL_ATTACK_SKILL_ID), 0);
-        assert_eq!(texts(&events)[0], "ゆうしゃのこうげき！");
+        let events = resolve_one(action(TEST_FIGHTER_ID, NORMAL_ATTACK_SKILL_ID), 0);
+        assert_eq!(texts(&events)[0], "テスト戦士のテストこうげき！");
     }
 
     #[test]
-    fn fire_bolt_message_uses_actor_and_skill_name() {
-        let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), 0);
-        assert_eq!(texts(&events)[0], "けんじゃはファイアボルトをとなえた！");
+    fn spell_message_uses_actor_and_skill_name() {
+        let events = resolve_one(action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID), 0);
+        assert_eq!(
+            texts(&events)[0],
+            "テスト魔法使いはテスト単体攻撃をとなえた！"
+        );
     }
 
     #[test]
-    fn fire_bolt_deals_spell_damage_to_target() {
-        // けんじゃ（+3）からスライム（抵抗値 2）へは必ず効くので、2d6 のダメージがそのまま入る
+    fn attack_spell_deals_spell_damage_to_target() {
+        // テスト魔法使い（+5）からテスト敵（抵抗値 6）へは必ず効くので、2d6 のダメージがそのまま入る
         // 命中判定ではないので、外れやクリティカルにならない
         for seed in 0..100 {
-            let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), seed);
-            let damages: Vec<u32> = events
-                .iter()
-                .filter_map(|e| match e {
-                    BattleEvent::Effect {
-                        effect: MessageEffect::Damage { amount, .. },
-                    } => Some(*amount),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(damages.len(), 1);
-            assert!((2..=12).contains(&damages[0]));
+            let events = resolve_one(action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID), seed);
+            assert_eq!(damaged_units(&events).len(), 1);
+            assert!((2..=12).contains(&total_damage(&events)));
             assert!(!texts(&events).contains(&"クリティカルヒット！"));
         }
     }
 
     #[test]
-    fn thunder_wave_hits_every_enemy_in_group() {
-        let events = resolve_one(action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+    fn group_spell_hits_every_enemy_in_group() {
+        let events = resolve_one(action(TEST_MAGE_ID, TEST_GROUP_ATTACK_SPELL_ID), 0);
         assert_eq!(damaged_units(&events), vec![enemy(0), enemy(1), enemy(2)]);
     }
 
     #[test]
-    fn thunder_wave_skips_defeated_enemy() {
-        let mut world = world();
+    fn group_spell_skips_defeated_enemy() {
+        let mut world = test_world();
         world.state.apply(MessageEffect::Defeat { unit: enemy(1) });
 
-        let events = resolve_in(world, action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        let events = resolve_in(world, action(TEST_MAGE_ID, TEST_GROUP_ATTACK_SPELL_ID), 0);
         assert_eq!(damaged_units(&events), vec![enemy(0), enemy(2)]);
     }
 
     #[test]
     fn group_spell_puts_page_break_before_each_target() {
-        let events = resolve_one(action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        let events = resolve_one(action(TEST_MAGE_ID, TEST_GROUP_ATTACK_SPELL_ID), 0);
         let shown = without_effects(&events);
 
         // 「となえた！」の直後に詳細削除、対象3体の前に1回ずつ、最後には付かない
@@ -619,24 +575,24 @@ mod tests {
 
     #[test]
     fn single_target_spell_has_no_page_break() {
-        let events = resolve_one(action(SAGE, FIRE_BOLT_SKILL_ID), 0);
+        let events = resolve_one(action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID), 0);
         assert_eq!(clear_details_count(&events), 0);
     }
 
     #[test]
     fn spell_without_enough_mp_stops_before_targets() {
-        let mut world = world();
-        // けんじゃの MP を 22 → 2 にして、サンダーウェイブ（MP 11）を唱えられなくする
+        let mut world = test_world();
+        // テスト魔法使いの MP を 50 → 5 にして、テストグループ攻撃（MP 10）を唱えられなくする
         world.state.apply(MessageEffect::PayCost {
-            unit: SAGE.into(),
-            cost: Cost::Mp(20),
+            unit: TEST_MAGE_ID.into(),
+            cost: Cost::Mp(45),
         });
 
-        let events = resolve_in(world, action(SAGE, THUNDER_WAVE_SKILL_ID), 0);
+        let events = resolve_in(world, action(TEST_MAGE_ID, TEST_GROUP_ATTACK_SPELL_ID), 0);
         assert_eq!(
             texts(&events),
             vec![
-                "けんじゃはサンダーウェイブをとなえた！",
+                "テスト魔法使いはテストグループ攻撃をとなえた！",
                 "しかしＭＰがたりない。"
             ]
         );
@@ -645,13 +601,13 @@ mod tests {
 
     #[test]
     fn single_target_chooses_minimum_hp_enemy() {
-        let mut world = world();
+        let mut world = test_world();
         world.state.apply(MessageEffect::Damage {
             unit: enemy(1),
             amount: 5,
         });
 
-        let events = resolve_in(world, action(SAGE, FIRE_BOLT_SKILL_ID), 0);
+        let events = resolve_in(world, action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID), 0);
         assert_eq!(damaged_units(&events), vec![enemy(1)]);
     }
 
@@ -659,12 +615,16 @@ mod tests {
     fn single_target_retargets_when_group_is_terminated() {
         // グループ 0 が全滅していたら、生き残っているグループ 1 の敵を狙う
         for seed in 0..20 {
-            let mut world = two_groups_world();
+            let mut world = test_world_with_two_groups();
             for id in 0..3 {
                 world.state.apply(MessageEffect::Defeat { unit: enemy(id) });
             }
 
-            let events = resolve_in(world, action_to_group(SAGE, FIRE_BOLT_SKILL_ID, 0), seed);
+            let events = resolve_in(
+                world,
+                action_to_group(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID, 0),
+                seed,
+            );
             let damaged = damaged_units(&events);
             assert_eq!(damaged.len(), 1);
             assert!([enemy(10), enemy(11), enemy(12)].contains(&damaged[0]));
@@ -673,12 +633,16 @@ mod tests {
 
     #[test]
     fn group_spell_retargets_when_group_is_terminated() {
-        let mut world = two_groups_world();
+        let mut world = test_world_with_two_groups();
         for id in 0..3 {
             world.state.apply(MessageEffect::Defeat { unit: enemy(id) });
         }
 
-        let events = resolve_in(world, action_to_group(SAGE, THUNDER_WAVE_SKILL_ID, 0), 0);
+        let events = resolve_in(
+            world,
+            action_to_group(TEST_MAGE_ID, TEST_GROUP_ATTACK_SPELL_ID, 0),
+            0,
+        );
         assert_eq!(
             damaged_units(&events),
             vec![enemy(10), enemy(11), enemy(12)]
@@ -689,8 +653,8 @@ mod tests {
     fn group_spell_keeps_target_group_while_alive() {
         // グループ 1 が生きていれば、グループ 0 には当たらない
         let events = resolve_in(
-            two_groups_world(),
-            action_to_group(SAGE, THUNDER_WAVE_SKILL_ID, 1),
+            test_world_with_two_groups(),
+            action_to_group(TEST_MAGE_ID, TEST_GROUP_ATTACK_SPELL_ID, 1),
             0,
         );
         assert_eq!(
@@ -727,51 +691,54 @@ mod tests {
     }
 
     #[test]
-    fn cure_wounds_heals_selected_member_by_rolled_amount() {
-        // キュアウーンズは 5 + 1d6 なので 6〜11 回復する。
-        // ゆうしゃの HP は満タンだが、表示と効果の量は最大 HP で頭打ちにしない（振った値のまま）
+    fn heal_spell_heals_selected_member_by_rolled_amount() {
+        // テスト回復は 5 + 1d6 なので 6〜11 回復する。
+        // テスト戦士の HP は満タンだが、表示と効果の量は最大 HP で頭打ちにしない（振った値のまま）
         for seed in 0..100 {
-            let events = resolve_one(action_to_member(SAGE, CURE_WOUNDS_SKILL_ID, HERO), seed);
+            let events = resolve_one(
+                action_to_member(TEST_MAGE_ID, TEST_HEAL_SPELL_ID, TEST_FIGHTER_ID),
+                seed,
+            );
             let heals = heals(&events);
             assert_eq!(heals.len(), 1);
             let (unit, amount) = heals[0];
-            assert_eq!(unit, GameUnit::from(HERO));
+            assert_eq!(unit, GameUnit::from(TEST_FIGHTER_ID));
             assert!((6..=11).contains(&amount));
-            let message = format!("ゆうしゃは{amount}ポイントかいふくした！");
+            let message = format!("テスト戦士は{amount}ポイントかいふくした！");
             assert!(texts(&events).contains(&message.as_str()));
         }
     }
 
     #[test]
-    fn cure_wounds_retargets_when_member_is_dead() {
-        // 対象のゆうしゃが行動前に倒れていたら、生きている味方（けんじゃだけ）に狙い直す
-        let mut world = world();
-        world
-            .state
-            .apply(MessageEffect::Defeat { unit: HERO.into() });
+    fn heal_spell_retargets_when_member_is_dead() {
+        // 対象のテスト戦士が行動前に倒れていたら、生きている味方（テスト魔法使いだけ）に狙い直す
+        let mut world = test_world();
+        world.state.apply(MessageEffect::Defeat {
+            unit: TEST_FIGHTER_ID.into(),
+        });
 
         for seed in 0..20 {
             let events = resolve_in(
                 world.clone(),
-                action_to_member(SAGE, CURE_WOUNDS_SKILL_ID, HERO),
+                action_to_member(TEST_MAGE_ID, TEST_HEAL_SPELL_ID, TEST_FIGHTER_ID),
                 seed,
             );
             let targets: Vec<GameUnit> = heals(&events).into_iter().map(|(unit, _)| unit).collect();
-            assert_eq!(targets, vec![GameUnit::from(SAGE)]);
+            assert_eq!(targets, vec![GameUnit::from(TEST_MAGE_ID)]);
         }
     }
 
     // --- 状態の補正 ---
 
-    /// ブレスドアーマー（受けるダメージ -2）が `unit` にかかっている World
-    fn world_with_blessed_armor(unit: GameUnit, remaining_turns: u32) -> World {
-        let mut world = world();
+    /// テスト軽減（受けるダメージ -2）が `unit` にかかっている World
+    fn world_with_reduction(unit: GameUnit, remaining_turns: u32) -> World {
+        let mut world = test_world();
         world
             .state
             .conditions_mut(unit)
             .expect("存在するユニットを指定している")
             .push(ActiveCondition {
-                id: BLESSED_ARMOR_CONDITION_ID,
+                id: TEST_REDUCTION_CONDITION_ID,
                 remaining_turns,
             });
         world
@@ -794,21 +761,21 @@ mod tests {
     fn target_condition_reduces_damage() {
         // 同じシードなら出目も同じなので、差は対象の補正だけになる（呪文の下限は 0）
         for seed in 0..100 {
-            let action = action(SAGE, FIRE_BOLT_SKILL_ID);
+            let action = action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID);
             let base = total_damage(&resolve_one(action, seed));
-            let world = world_with_blessed_armor(enemy(0), 3);
+            let world = world_with_reduction(enemy(0), 3);
             let reduced = total_damage(&resolve_in(world, action, seed));
             assert_eq!(reduced, base.saturating_sub(2));
         }
     }
 
     #[test]
-    fn actor_damage_taken_condition_does_not_change_damage() {
-        // 「受けるダメージ」の補正は、攻撃する側にかかっていても使わない
+    fn actor_damage_reduction_does_not_change_damage() {
+        // ダメージ軽減の補正は、攻撃する側にかかっていても使わない
         for seed in 0..100 {
-            let action = action(SAGE, FIRE_BOLT_SKILL_ID);
+            let action = action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID);
             let base = total_damage(&resolve_one(action, seed));
-            let world = world_with_blessed_armor(SAGE.into(), 3);
+            let world = world_with_reduction(TEST_MAGE_ID.into(), 3);
             let with_condition = total_damage(&resolve_in(world, action, seed));
             assert_eq!(with_condition, base);
         }
@@ -824,33 +791,21 @@ mod tests {
         resolver.battle_event_queue
     }
 
-    /// イベントに付いている効果の一覧（イベントの順）
-    fn effects(events: &VecDeque<BattleEvent>) -> Vec<MessageEffect> {
-        events
-            .iter()
-            .filter_map(|e| match e {
-                BattleEvent::Message { .. } => None,
-                BattleEvent::Effect { effect } => Some(*effect),
-                BattleEvent::ClearAll | BattleEvent::ClearDetails => None,
-            })
-            .collect()
-    }
-
     #[test]
     fn cleanup_without_conditions_pushes_nothing() {
-        assert!(cleanup_in(world()).is_empty());
+        assert!(cleanup_in(test_world()).is_empty());
     }
 
     #[test]
     fn cleanup_ticks_silently_while_condition_continues() {
-        let events = cleanup_in(world_with_blessed_armor(HERO.into(), 2));
+        let events = cleanup_in(world_with_reduction(TEST_FIGHTER_ID.into(), 2));
 
         assert_eq!(texts(&events), Vec::<&str>::new());
         assert_eq!(
             effects(&events),
             vec![MessageEffect::UpdateCondition {
-                unit: HERO.into(),
-                id: BLESSED_ARMOR_CONDITION_ID,
+                unit: TEST_FIGHTER_ID.into(),
+                id: TEST_REDUCTION_CONDITION_ID,
                 remaining_turns: 1,
             }]
         );
@@ -858,17 +813,14 @@ mod tests {
 
     #[test]
     fn cleanup_shows_message_when_condition_expires() {
-        let events = cleanup_in(world_with_blessed_armor(HERO.into(), 1));
+        let events = cleanup_in(world_with_reduction(TEST_FIGHTER_ID.into(), 1));
 
-        assert_eq!(
-            texts(&events),
-            vec!["ゆうしゃのぼうぐからしゅくふくのひかりがきえた！"]
-        );
+        assert_eq!(texts(&events), vec!["テスト戦士のテスト軽減がきれた！"]);
         assert_eq!(
             effects(&events),
             vec![MessageEffect::UpdateCondition {
-                unit: HERO.into(),
-                id: BLESSED_ARMOR_CONDITION_ID,
+                unit: TEST_FIGHTER_ID.into(),
+                id: TEST_REDUCTION_CONDITION_ID,
                 remaining_turns: 0,
             }]
         );
@@ -876,7 +828,7 @@ mod tests {
 
     #[test]
     fn cleanup_skips_dead_unit() {
-        let mut world = world_with_blessed_armor(enemy(0), 1);
+        let mut world = world_with_reduction(enemy(0), 1);
         world.state.apply(MessageEffect::Defeat { unit: enemy(0) });
 
         assert!(cleanup_in(world).is_empty());
@@ -885,7 +837,7 @@ mod tests {
     #[test]
     fn condition_expires_after_its_duration_through_events() {
         // App と同じように、イベントの効果だけを本物の World に適用して3ターン進める
-        let mut world = world_with_blessed_armor(enemy(0), 3);
+        let mut world = world_with_reduction(enemy(0), 3);
         let mut message_counts = vec![];
         for _ in 0..3 {
             let events = cleanup_in(world.clone());
@@ -903,13 +855,13 @@ mod tests {
     #[test]
     fn cleanup_puts_page_break_before_each_expired_message() {
         // 2人同時に切れても、1人ずつ改ページして表示する
-        let mut world = world_with_blessed_armor(HERO.into(), 1);
+        let mut world = world_with_reduction(TEST_FIGHTER_ID.into(), 1);
         world
             .state
-            .conditions_mut(SAGE.into())
+            .conditions_mut(TEST_MAGE_ID.into())
             .expect("存在するユニットを指定している")
             .push(ActiveCondition {
-                id: BLESSED_ARMOR_CONDITION_ID,
+                id: TEST_REDUCTION_CONDITION_ID,
                 remaining_turns: 1,
             });
 
@@ -926,12 +878,12 @@ mod tests {
     #[test]
     fn cleanup_expires_condition_without_message_silently() {
         // ぼうぎょは切れたときのメッセージがないので、改ページもせずに効果だけを積む
-        let mut world = world();
+        let mut world = test_world();
         world
             .state
-            .conditions_mut(HERO.into())
+            .conditions_mut(TEST_FIGHTER_ID.into())
             .expect("存在するユニットを指定している")
-            .push(ActiveCondition::new(GUARD_CONDITION_ID, 1));
+            .push(ActiveCondition::new(TEST_GUARD_CONDITION_ID, 1));
 
         let events = cleanup_in(world);
 
@@ -940,8 +892,8 @@ mod tests {
         assert_eq!(
             effects(&events),
             vec![MessageEffect::UpdateCondition {
-                unit: HERO.into(),
-                id: GUARD_CONDITION_ID,
+                unit: TEST_FIGHTER_ID.into(),
+                id: TEST_GUARD_CONDITION_ID,
                 remaining_turns: 0,
             }]
         );
@@ -949,7 +901,7 @@ mod tests {
 
     #[test]
     fn cleanup_does_not_break_page_while_condition_continues() {
-        let events = cleanup_in(world_with_blessed_armor(HERO.into(), 2));
+        let events = cleanup_in(world_with_reduction(TEST_FIGHTER_ID.into(), 2));
 
         assert!(!events.iter().any(|e| matches!(e, BattleEvent::ClearAll)));
     }
@@ -958,114 +910,130 @@ mod tests {
     fn cleanup_ticks_working_world_once() {
         // イベントを積むだけでなく、作業用の World も1ターン分だけ進む
         let mut rng = StdRng::seed_from_u64(0);
-        let mut resolver = TurnResolver::new(world_with_blessed_armor(HERO.into(), 3), &mut rng);
+        let mut resolver =
+            TurnResolver::new(world_with_reduction(TEST_FIGHTER_ID.into(), 3), &mut rng);
 
         resolver.cleanup_process();
 
-        let conditions = resolver.world.state.conditions(HERO.into());
+        let conditions = resolver.world.state.conditions(TEST_FIGHTER_ID.into());
         assert_eq!(conditions.len(), 1);
         assert_eq!(conditions[0].remaining_turns, 2);
     }
     // --- 状態をかける ---
 
     #[test]
-    fn blessed_armor_adds_condition_with_message() {
-        let events = resolve_one(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO), 0);
+    fn condition_spell_adds_condition_with_message() {
+        let events = resolve_one(
+            action_to_member(TEST_MAGE_ID, TEST_REDUCTION_SPELL_ID, TEST_FIGHTER_ID),
+            0,
+        );
 
         assert_eq!(
             texts(&events),
             vec![
-                "けんじゃはブレスドアーマーをとなえた！",
-                "ゆうしゃのぼうぐがしゅくふくのひかりをおびた！",
+                "テスト魔法使いはテスト軽減をとなえた！",
+                "テスト戦士にテスト軽減がかかった！",
             ]
         );
         assert!(effects(&events).contains(&MessageEffect::UpdateCondition {
-            unit: HERO.into(),
-            id: BLESSED_ARMOR_CONDITION_ID,
+            unit: TEST_FIGHTER_ID.into(),
+            id: TEST_REDUCTION_CONDITION_ID,
             remaining_turns: 3,
         }));
     }
 
     #[test]
-    fn blessed_armor_updates_working_world() {
+    fn condition_spell_updates_working_world() {
         // 作業用の World にもかかるので、同じターンのあとの行動に補正が反映される
         let mut rng = StdRng::seed_from_u64(0);
-        let mut resolver = TurnResolver::new(world(), &mut rng);
+        let mut resolver = TurnResolver::new(test_world(), &mut rng);
 
-        resolver.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+        resolver.resolve_action(action_to_member(
+            TEST_MAGE_ID,
+            TEST_REDUCTION_SPELL_ID,
+            TEST_FIGHTER_ID,
+        ));
 
         assert_eq!(
-            resolver.world.state.conditions(HERO.into()),
-            &[ActiveCondition::new(BLESSED_ARMOR_CONDITION_ID, 3)]
+            resolver.world.state.conditions(TEST_FIGHTER_ID.into()),
+            &[ActiveCondition::new(TEST_REDUCTION_CONDITION_ID, 3)]
         );
     }
 
     #[test]
-    fn recasting_blessed_armor_resets_remaining_turns() {
+    fn recasting_condition_spell_resets_remaining_turns() {
         // かけ直すと、残りターンは継続ターン数に戻る（重ならない）
-        let world = world_with_blessed_armor(HERO.into(), 1);
+        let world = world_with_reduction(TEST_FIGHTER_ID.into(), 1);
         let mut rng = StdRng::seed_from_u64(0);
         let mut resolver = TurnResolver::new(world, &mut rng);
 
-        resolver.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
+        resolver.resolve_action(action_to_member(
+            TEST_MAGE_ID,
+            TEST_REDUCTION_SPELL_ID,
+            TEST_FIGHTER_ID,
+        ));
 
         assert_eq!(
-            resolver.world.state.conditions(HERO.into()),
-            &[ActiveCondition::new(BLESSED_ARMOR_CONDITION_ID, 3)]
+            resolver.world.state.conditions(TEST_FIGHTER_ID.into()),
+            &[ActiveCondition::new(TEST_REDUCTION_CONDITION_ID, 3)]
         );
     }
 
     #[test]
-    fn blessed_armor_reduces_damage_after_cast() {
-        // ブレスドアーマー（受けるダメージ -2）をかけた World では、ゆうしゃへのダメージが 2 減る
+    fn reduction_spell_reduces_damage_after_cast() {
+        // テスト軽減（受けるダメージ -2）をかけた World では、テスト戦士へのダメージが 2 減る
         let enemy_attack = GameAction {
             actor: enemy(0),
             skill_id: NORMAL_ATTACK_SKILL_ID,
             selection: Selection::PartyGroup,
         };
         let mut cast_rng = StdRng::seed_from_u64(0);
-        let mut caster = TurnResolver::new(world(), &mut cast_rng);
-        caster.resolve_action(action_to_member(SAGE, BLESSED_ARMOR_SKILL_ID, HERO));
-        let blessed_world = caster.world.clone();
+        let mut caster = TurnResolver::new(test_world(), &mut cast_rng);
+        caster.resolve_action(action_to_member(
+            TEST_MAGE_ID,
+            TEST_REDUCTION_SPELL_ID,
+            TEST_FIGHTER_ID,
+        ));
+        let reduced_world = caster.world.clone();
 
         for seed in 0..100 {
-            let base = resolve_in(world(), enemy_attack, seed);
-            let reduced = resolve_in(blessed_world.clone(), enemy_attack, seed);
-            // 狙われる相手も同じシードなら同じ。ゆうしゃが狙われたときだけ比べる
-            let hero_damage = |events: &VecDeque<BattleEvent>| {
+            let base = resolve_in(test_world(), enemy_attack, seed);
+            let reduced = resolve_in(reduced_world.clone(), enemy_attack, seed);
+            // 狙われる相手も同じシードなら同じ。テスト戦士が狙われたときだけ比べる
+            let fighter_damage = |events: &VecDeque<BattleEvent>| {
                 events.iter().find_map(|e| match e {
                     BattleEvent::Effect {
                         effect: MessageEffect::Damage { unit, amount },
-                    } if *unit == GameUnit::from(HERO) => Some(*amount),
+                    } if *unit == GameUnit::from(TEST_FIGHTER_ID) => Some(*amount),
                     _ => None,
                 })
             };
-            if let (Some(base), Some(reduced)) = (hero_damage(&base), hero_damage(&reduced)) {
-                assert_eq!(reduced, base.saturating_sub(2).max(1));
+            if let (Some(base), Some(reduced)) = (fighter_damage(&base), fighter_damage(&reduced)) {
+                assert_eq!(reduced + 2, base);
             }
         }
     }
     // --- 味方全体にかける ---
 
-    /// けんじゃがホーリーウエポンを味方全体に唱える行動
-    fn holy_weapon_action() -> GameAction {
+    /// テスト魔法使いがテスト武器強化を味方全体に唱える行動
+    fn weapon_boost_action() -> GameAction {
         GameAction {
-            actor: SAGE.into(),
-            skill_id: HOLY_WEAPON_SKILL_ID,
+            actor: TEST_MAGE_ID.into(),
+            skill_id: TEST_WEAPON_BOOST_SPELL_ID,
             selection: Selection::PartyAll,
         }
     }
 
     #[test]
-    fn holy_weapon_adds_condition_to_all_living_members() {
-        let events = resolve_one(holy_weapon_action(), 0);
+    fn all_allies_spell_adds_condition_to_all_living_members() {
+        let events = resolve_one(weapon_boost_action(), 0);
 
         assert_eq!(
             texts(&events),
             vec![
-                "けんじゃはホーリーウエポンをとなえた！",
-                "ゆうしゃのぶきがせいなるひかりをおびた！",
-                "けんじゃのぶきがせいなるひかりをおびた！",
+                "テスト魔法使いはテスト武器強化をとなえた！",
+                "テスト戦士にテスト武器強化がかかった！",
+                "テスト魔法使いにテスト武器強化がかかった！",
             ]
         );
         // 複数の対象なので、対象ごとに2行目以降を入れ替える
@@ -1073,62 +1041,67 @@ mod tests {
     }
 
     #[test]
-    fn holy_weapon_skips_dead_member() {
-        let mut world = world();
-        world
-            .state
-            .apply(MessageEffect::Defeat { unit: HERO.into() });
+    fn all_allies_spell_skips_dead_member() {
+        let mut world = test_world();
+        world.state.apply(MessageEffect::Defeat {
+            unit: TEST_FIGHTER_ID.into(),
+        });
 
-        let events = resolve_in(world, holy_weapon_action(), 0);
+        let events = resolve_in(world, weapon_boost_action(), 0);
 
         assert_eq!(
             texts(&events),
             vec![
-                "けんじゃはホーリーウエポンをとなえた！",
-                "けんじゃのぶきがせいなるひかりをおびた！",
+                "テスト魔法使いはテスト武器強化をとなえた！",
+                "テスト魔法使いにテスト武器強化がかかった！",
             ]
         );
     }
 
     #[test]
-    fn holy_weapon_adds_dice_to_weapon_damage() {
-        // ホーリーウエポン（武器のダメージ + 2d6 聖）がかかったゆうしゃの通常攻撃
-        let mut world_with_holy_weapon = world();
-        world_with_holy_weapon
+    fn weapon_boost_adds_dice_to_weapon_damage() {
+        // テスト武器強化（武器のダメージ + 2d6）がかかったテスト戦士の通常攻撃
+        let mut world_with_weapon_boost = test_world();
+        world_with_weapon_boost
             .state
-            .conditions_mut(HERO.into())
+            .conditions_mut(TEST_FIGHTER_ID.into())
             .expect("存在するユニットを指定している")
-            .push(ActiveCondition::new(HOLY_WEAPON_CONDITION_ID, 3));
+            .push(ActiveCondition::new(TEST_WEAPON_BOOST_CONDITION_ID, 3));
 
         for seed in 0..100 {
-            let attack = action(HERO, NORMAL_ATTACK_SKILL_ID);
+            let attack = action(TEST_FIGHTER_ID, NORMAL_ATTACK_SKILL_ID);
             let base = total_damage(&resolve_one(attack, seed));
-            let boosted = total_damage(&resolve_in(world_with_holy_weapon.clone(), attack, seed));
+            let boosted = total_damage(&resolve_in(world_with_weapon_boost.clone(), attack, seed));
             if base == 0 {
                 // 外れたら追加ダメージも出ない
                 assert_eq!(boosted, 0);
             } else {
-                assert!((2..=12).contains(&(boosted - base)));
+                let diff = i64::from(boosted) - i64::from(base);
+                assert!(
+                    (2..=12).contains(&diff),
+                    "seed={seed}: base={base}, boosted={boosted}"
+                );
             }
         }
     }
 
     #[test]
-    fn holy_weapon_does_not_change_spell_damage() {
-        // 武器のダメージだけが対象で、じゅもんのダメージは変わらない
-        let mut world_with_holy_weapon = world();
-        world_with_holy_weapon
-            .state
-            .conditions_mut(SAGE.into())
-            .expect("存在するユニットを指定している")
-            .push(ActiveCondition::new(HOLY_WEAPON_CONDITION_ID, 3));
+    fn magic_boost_adds_extra_damage_to_spell() {
+        // 必ず抵抗されない組み合わせなので、同じシードなら差は追加ダメージの 10 だけになる
+        let mut cast_rng = StdRng::seed_from_u64(0);
+        let mut caster = TurnResolver::new(test_world(), &mut cast_rng);
+        caster.resolve_action(action_to_member(
+            TEST_MAGE_ID,
+            TEST_MAGIC_BOOST_SPELL_ID,
+            TEST_MAGE_ID,
+        ));
+        let boosted_world = caster.world.clone();
 
         for seed in 0..100 {
-            let fire_bolt = action(SAGE, FIRE_BOLT_SKILL_ID);
-            let base = total_damage(&resolve_one(fire_bolt, seed));
-            let with_condition =
-                total_damage(&resolve_in(world_with_holy_weapon.clone(), fire_bolt, seed));
-            assert_eq!(with_condition, base);
+            let attack = action(TEST_MAGE_ID, TEST_ATTACK_SPELL_ID);
+            let base = total_damage(&resolve_one(attack, seed));
+            let boosted = total_damage(&resolve_in(boosted_world.clone(), attack, seed));
+            assert_eq!(boosted, base + 10, "seed={seed}");
         }
     }
 }

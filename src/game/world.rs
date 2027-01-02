@@ -440,61 +440,24 @@ impl BattleState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::condition::{AttackType, BLESSED_ARMOR_CONDITION_ID, create_conditions};
-    use crate::game::dice::D6;
-    use crate::game::enemies::{EnemyGroupId, EnemyType};
-    use crate::game::skill::{FIRE_BOLT_SKILL_ID, NORMAL_ATTACK_SKILL_ID, Power, create_skills};
-    use crate::game::weapon::LONG_SWORD;
-    use std::collections::BTreeSet;
+    use crate::game::skill::NORMAL_ATTACK_SKILL_ID;
+    use crate::game::test_data::{
+        TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID, TEST_REDUCTION_CONDITION_ID, test_enemy_group,
+        test_world_with,
+    };
 
-    const MEMBER_ID: PartyMemberId = PartyMemberId(1);
     // const の初期化ではトレイトのメソッド（From::from）を呼べないため、ここだけ直接生成する
     const MEMBER: GameUnit = GameUnit::Party {
-        member_id: MEMBER_ID,
+        member_id: TEST_FIGHTER_ID,
     };
 
     fn enemy(id: u8) -> GameUnit {
         EnemyId(id).into()
     }
 
-    /// パーティー1人（HP30）、グループ0にスライム2体（ID 0, 1）、グループ1にスライム1体（ID 2）
+    /// テスト戦士（HP 100）が先頭のパーティー、グループ0にテスト敵2体（ID 0, 1）、グループ1に1体（ID 2）
     fn world() -> World {
-        let party_data = PartyData {
-            id: MEMBER_ID,
-            name: "ゆうしゃ".to_string(),
-            vitals: Vitals {
-                hp: Pool::full(30),
-                mp: Pool::full(10),
-            },
-            status: Status {
-                strength: 16,
-                agility: 11,
-                vitality: 12,
-                intelligence: 8,
-                dexterity: 14,
-                wisdom: 9,
-            },
-            learned_spells: BTreeSet::default(),
-            weapon: LONG_SWORD,
-        };
-        let enemy_groups = vec![
-            EnemyGroup {
-                id: EnemyGroupId(0),
-                enemies: (0..2)
-                    .map(|n| Enemy::new(EnemyId(n), EnemyType::Slime, Some(n)))
-                    .collect(),
-            },
-            EnemyGroup {
-                id: EnemyGroupId(1),
-                enemies: vec![Enemy::new(EnemyId(2), EnemyType::Slime, Some(2))],
-            },
-        ];
-        World::new(
-            vec![party_data],
-            create_skills(),
-            create_conditions(),
-            enemy_groups,
-        )
+        test_world_with(vec![test_enemy_group(0, 0..2), test_enemy_group(1, 2..3)])
     }
 
     /// グループごとの HP 一覧
@@ -521,7 +484,7 @@ mod tests {
     fn name_of_party_member_comes_from_party_data() {
         let world = world();
 
-        assert_eq!(world.name(MEMBER), "ゆうしゃ");
+        assert_eq!(world.name(MEMBER), "テスト戦士");
     }
 
     #[test]
@@ -534,8 +497,8 @@ mod tests {
 
         world.state.apply(effect);
 
-        assert_eq!(world.state.hp(MEMBER).current, 23);
-        assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![15]]);
+        assert_eq!(world.state.hp(MEMBER).current, 93);
+        assert_eq!(enemy_hps(&world), vec![vec![30, 30], vec![30]]);
     }
 
     #[test]
@@ -548,7 +511,7 @@ mod tests {
 
         world.state.apply(effect);
 
-        assert_eq!(world.master.party_data[0].vitals.hp.current, 30);
+        assert_eq!(world.master.party_data[0].vitals.hp.current, 100);
     }
 
     #[test]
@@ -561,8 +524,8 @@ mod tests {
 
         world.state.apply(effect);
 
-        assert_eq!(enemy_hps(&world), vec![vec![15, 10], vec![15]]);
-        assert_eq!(world.state.hp(MEMBER).current, 30);
+        assert_eq!(enemy_hps(&world), vec![vec![30, 25], vec![30]]);
+        assert_eq!(world.state.hp(MEMBER).current, 100);
     }
 
     #[test]
@@ -575,7 +538,7 @@ mod tests {
 
         world.state.apply(effect);
 
-        assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![10]]);
+        assert_eq!(enemy_hps(&world), vec![vec![30, 30], vec![25]]);
     }
 
     #[test]
@@ -588,8 +551,8 @@ mod tests {
 
         world.state.apply(effect);
 
-        assert_eq!(enemy_hps(&world), vec![vec![15, 15], vec![15]]);
-        assert_eq!(world.state.hp(MEMBER).current, 30);
+        assert_eq!(enemy_hps(&world), vec![vec![30, 30], vec![30]]);
+        assert_eq!(world.state.hp(MEMBER).current, 100);
     }
 
     #[test]
@@ -602,7 +565,7 @@ mod tests {
 
         world.state.apply(effect);
 
-        assert_eq!(world.state.hp(MEMBER).current, 30);
+        assert_eq!(world.state.hp(MEMBER).current, 100);
     }
 
     #[test]
@@ -618,7 +581,7 @@ mod tests {
             amount: 4,
         });
 
-        assert_eq!(world.state.hp(MEMBER).current, 24);
+        assert_eq!(world.state.hp(MEMBER).current, 94);
     }
 
     #[test]
@@ -634,7 +597,7 @@ mod tests {
             amount: 10,
         });
 
-        assert_eq!(world.state.hp(MEMBER).current, 30);
+        assert_eq!(world.state.hp(MEMBER).current, 100);
     }
 
     #[test]
@@ -684,10 +647,10 @@ mod tests {
         assert!(world.can_use_skill(MEMBER, NORMAL_ATTACK_SKILL_ID));
     }
 
-    /// ファイアボルトの消費MP（マスタの値を変えてもテストが壊れないよう、決め打ちしない）
-    fn fire_bolt_cost(world: &World) -> u32 {
-        let Some(Cost::Mp(cost)) = world.skill(FIRE_BOLT_SKILL_ID).cost else {
-            panic!("ファイアボルトは MP を消費する");
+    /// テスト単体攻撃の消費MP
+    fn attack_spell_cost(world: &World) -> u32 {
+        let Some(Cost::Mp(cost)) = world.skill(TEST_ATTACK_SPELL_ID).cost else {
+            panic!("テスト単体攻撃は MP を消費する");
         };
         cost
     }
@@ -695,26 +658,26 @@ mod tests {
     #[test]
     fn mp_skill_is_usable_when_mp_is_enough() {
         let mut world = world();
-        let cost = fire_bolt_cost(&world);
+        let cost = attack_spell_cost(&world);
         set_mp(&mut world, cost + 1);
-        assert!(world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
+        assert!(world.can_use_skill(MEMBER, TEST_ATTACK_SPELL_ID));
     }
 
     #[test]
     fn mp_skill_is_usable_when_mp_equals_cost() {
         // ちょうど0になる場合も使える
         let mut world = world();
-        let cost = fire_bolt_cost(&world);
+        let cost = attack_spell_cost(&world);
         set_mp(&mut world, cost);
-        assert!(world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
+        assert!(world.can_use_skill(MEMBER, TEST_ATTACK_SPELL_ID));
     }
 
     #[test]
     fn mp_skill_is_not_usable_when_mp_is_short() {
         let mut world = world();
-        let cost = fire_bolt_cost(&world);
+        let cost = attack_spell_cost(&world);
         set_mp(&mut world, cost - 1);
-        assert!(!world.can_use_skill(MEMBER, FIRE_BOLT_SKILL_ID));
+        assert!(!world.can_use_skill(MEMBER, TEST_ATTACK_SPELL_ID));
     }
 
     // --- HP が変わった理由 ---
@@ -839,9 +802,9 @@ mod tests {
 
     // --- 状態の補正 ---
 
-    fn blessed_armor() -> ActiveCondition {
+    fn reduction() -> ActiveCondition {
         ActiveCondition {
-            id: BLESSED_ARMOR_CONDITION_ID,
+            id: TEST_REDUCTION_CONDITION_ID,
             remaining_turns: 3,
         }
     }
@@ -856,26 +819,21 @@ mod tests {
 
     #[test]
     fn condition_modifiers_come_from_master_data() {
-        // ブレスドアーマーは「受けるダメージ -2」。味方でも敵でも、かかっている本人だけに付く
+        // 味方でも敵でも、かかっている本人だけに付く
         for (unit, other) in [(MEMBER, enemy(1)), (enemy(1), enemy(0))] {
             let mut world = world();
             world
                 .state
                 .conditions_mut(unit)
                 .expect("存在するユニットを指定している")
-                .push(blessed_armor());
+                .push(reduction());
 
             assert_eq!(
                 world.condition_modifiers(unit),
-                vec![ConditionModifier::DamageReduction {
-                    attack_type: AttackType::All,
-                    power: Power {
-                        flat: 2,
-                        dice: D6,
-                        count: 0,
-                        element: None,
-                    },
-                }]
+                world
+                    .master
+                    .condition(TEST_REDUCTION_CONDITION_ID)
+                    .modifiers
             );
             assert_eq!(world.condition_modifiers(other), vec![]);
         }
@@ -910,10 +868,10 @@ mod tests {
             .push(condition);
     }
 
-    fn update_blessed_armor(unit: GameUnit, remaining_turns: u32) -> MessageEffect {
+    fn update_reduction(unit: GameUnit, remaining_turns: u32) -> MessageEffect {
         MessageEffect::UpdateCondition {
             unit,
-            id: BLESSED_ARMOR_CONDITION_ID,
+            id: TEST_REDUCTION_CONDITION_ID,
             remaining_turns,
         }
     }
@@ -922,7 +880,7 @@ mod tests {
     fn update_condition_adds_new_condition() {
         let mut world = world();
 
-        world.state.apply(update_blessed_armor(enemy(0), 3));
+        world.state.apply(update_reduction(enemy(0), 3));
 
         assert_eq!(remaining_turns(&world), vec![3]);
     }
@@ -930,16 +888,16 @@ mod tests {
     #[test]
     fn update_condition_overwrites_remaining_turns_until_removed() {
         let mut world = world();
-        add_condition(&mut world, blessed_armor());
+        add_condition(&mut world, reduction());
 
-        world.state.apply(update_blessed_armor(enemy(0), 2));
+        world.state.apply(update_reduction(enemy(0), 2));
         assert_eq!(remaining_turns(&world), vec![2]);
 
         // 増やす方向にも上書きできる（かけ直し）
-        world.state.apply(update_blessed_armor(enemy(0), 3));
+        world.state.apply(update_reduction(enemy(0), 3));
         assert_eq!(remaining_turns(&world), vec![3]);
 
-        world.state.apply(update_blessed_armor(enemy(0), 0));
+        world.state.apply(update_reduction(enemy(0), 0));
         assert_eq!(remaining_turns(&world), Vec::<u32>::new());
     }
 
@@ -952,12 +910,12 @@ mod tests {
             remaining_turns: 1,
         };
         add_condition(&mut world, other);
-        add_condition(&mut world, blessed_armor());
+        add_condition(&mut world, reduction());
 
-        world.state.apply(update_blessed_armor(enemy(0), 2));
+        world.state.apply(update_reduction(enemy(0), 2));
         assert_eq!(remaining_turns(&world), vec![1, 2]);
 
-        world.state.apply(update_blessed_armor(enemy(0), 0));
+        world.state.apply(update_reduction(enemy(0), 0));
         assert_eq!(remaining_turns(&world), vec![1]);
     }
 
@@ -965,10 +923,10 @@ mod tests {
     fn update_condition_does_not_touch_unknown_or_other_unit() {
         // 存在しないユニットへの更新は無視され、別のユニットへの更新は敵 0 に影響しない
         let mut world = world();
-        add_condition(&mut world, blessed_armor());
+        add_condition(&mut world, reduction());
 
-        world.state.apply(update_blessed_armor(enemy(99), 1));
-        world.state.apply(update_blessed_armor(enemy(1), 1));
+        world.state.apply(update_reduction(enemy(99), 1));
+        world.state.apply(update_reduction(enemy(1), 1));
 
         assert_eq!(remaining_turns(&world), vec![3]);
     }
@@ -979,6 +937,6 @@ mod tests {
     fn adding_condition_with_zero_turns_panics_in_debug() {
         let mut world = world();
 
-        world.state.apply(update_blessed_armor(enemy(0), 0));
+        world.state.apply(update_reduction(enemy(0), 0));
     }
 }

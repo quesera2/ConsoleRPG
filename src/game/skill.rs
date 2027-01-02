@@ -206,7 +206,7 @@ pub(crate) enum Cost {
     Hp(u32),
 }
 
-/// 属性（フレーバー）
+/// 属性
 #[derive(Copy, Clone, Hash, Eq, PartialEq, Debug)]
 pub(super) enum DamageKind {
     Slash,

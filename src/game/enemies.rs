@@ -31,32 +31,6 @@ pub(crate) fn create_enemy_groups() -> Vec<EnemyGroup> {
     ]
 }
 
-/// テスト用：スライム3体のグループを1つ（グループ ID 0、敵の ID は 0〜2）
-///
-/// 本物の出現パターン（`create_enemy_groups`）を変えてもテストが壊れないよう、テストではこちらを使う
-#[cfg(test)]
-pub(crate) fn create_one_enemy_group() -> Vec<EnemyGroup> {
-    vec![EnemyGroup {
-        id: EnemyGroupId(0),
-        enemies: (0..3)
-            .map(|n| Enemy::new(EnemyId(n), EnemyType::Slime, Some(n)))
-            .collect(),
-    }]
-}
-
-/// テスト用：スライム3体のグループを2つ（グループ ID 0・1、敵の ID は 0〜2 と 10〜12）
-#[cfg(test)]
-pub(crate) fn create_two_enemy_groups() -> Vec<EnemyGroup> {
-    (0..2)
-        .map(|g| EnemyGroup {
-            id: EnemyGroupId(g),
-            enemies: (0..3)
-                .map(|n| Enemy::new(EnemyId(g * 10 + n), EnemyType::Slime, Some(n)))
-                .collect(),
-        })
-        .collect()
-}
-
 // 種族ごとに共通のデータ
 pub(super) struct EnemyData {
     pub(super) name: &'static str,
@@ -96,15 +70,47 @@ const SLIME: EnemyData = EnemyData {
     art: EnemyArt { lines: SLIME_ART },
 };
 
+/// テスト専用の敵。命中・回避・抵抗を計算しやすいよう、能力値の修正値はすべて 0 にしている
+#[cfg(test)]
+const TEST_DUMMY: EnemyData = EnemyData {
+    name: "テスト敵",
+    max_hp: 30,
+    max_mp: 0,
+    status: Status {
+        strength: 10,
+        agility: 10,
+        vitality: 10,
+        intelligence: 10,
+        dexterity: 10,
+        wisdom: 10,
+    },
+    attack_method: AttackMethod {
+        check: Check::AttackRoll,
+        // 固定値を足して、軽減しても最低保証の 1 にかからないようにする
+        power: Power {
+            flat: 5,
+            dice: D6,
+            count: 1,
+            element: Some(DamageKind::Strike),
+        },
+    },
+    art: EnemyArt { lines: &[] },
+};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EnemyType {
     Slime,
+    /// テスト専用（本番のビルドには存在しない）
+    #[cfg(test)]
+    TestDummy,
 }
 
 impl EnemyType {
     pub(super) fn data(self) -> &'static EnemyData {
         match self {
             EnemyType::Slime => &SLIME,
+            #[cfg(test)]
+            EnemyType::TestDummy => &TEST_DUMMY,
         }
     }
 }

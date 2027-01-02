@@ -313,15 +313,29 @@ mod tests {
     use super::input::{CommandSelect, PartyCommand};
     use super::*;
     use crate::game::battle::{GameAction, Selection};
-    use crate::game::enemies::{create_one_enemy_group, create_two_enemy_groups};
     use crate::game::party::PartyMemberId;
     use crate::game::skill::Cost;
     use crate::game::skill::SkillId;
     use crate::game::skill::{NORMAL_ATTACK_SKILL_ID, TargetScope};
+    use crate::game::test_data::{test_world, test_world_with_two_groups};
 
-    /// テスト用の App。敵はスライム3体の1グループ（本物の出現パターンに左右されない）
+    /// テスト用の App。敵はテスト敵3体の1グループ
     fn test_app() -> App {
-        App::with_enemy_groups(create_one_enemy_group())
+        app_with_world(test_world())
+    }
+
+    /// 本番のマスターで作られる World を、`world` に差し替えた App
+    fn app_with_world(world: World) -> App {
+        let enemy_display_states = world
+            .state
+            .enemies()
+            .map(|e| (e.id, EnemyDisplayState::new(e.vitals.hp.current)))
+            .collect();
+        App {
+            world,
+            enemy_display_states,
+            ..App::default()
+        }
     }
 
     #[test]
@@ -436,7 +450,7 @@ mod tests {
         // カーソルを動かせるよう、敵を2グループにする
         let mut app = App {
             battle_phase: member_command_app(enemy_select(0), vec![]).battle_phase,
-            ..App::with_enemy_groups(create_two_enemy_groups())
+            ..app_with_world(test_world_with_two_groups())
         };
 
         app.handle_input(Some(Input::Game(GameInput::Down)));
@@ -517,15 +531,15 @@ mod tests {
         app.world.learned_spell_ids(member_id(app, index))
     }
 
-    /// 2人目（けんじゃ）のコマンド入力中の App。1人目の行動は決定済み
-    fn sage_app(selected_input_stack: Vec<CommandSelect>) -> App {
+    /// 2人目（テスト魔法使い）のコマンド入力中の App。1人目の行動は決定済み
+    fn mage_app(selected_input_stack: Vec<CommandSelect>) -> App {
         let app = test_app();
         let selected_commands = vec![attack_action(&app, 0)];
         member_command_app(selected_input_stack, selected_commands)
     }
 
-    /// けんじゃが「じゅもん」を選んで呪文一覧を開いたところ
-    fn sage_spell_select(app: &App, cursor_position: usize) -> CommandSelect {
+    /// テスト魔法使いが「じゅもん」を選んで呪文一覧を開いたところ
+    fn mage_spell_select(app: &App, cursor_position: usize) -> CommandSelect {
         CommandSelect::Spell {
             cursor_position,
             spell_list: learned_spells(app, 1),
@@ -534,9 +548,9 @@ mod tests {
 
     #[test]
     fn confirm_magic_pushes_spell_select_with_learned_spells() {
-        let mut app = sage_app(vec![command_select(MAGIC_POSITION)]);
+        let mut app = mage_app(vec![command_select(MAGIC_POSITION)]);
         let spells = learned_spells(&app, 1);
-        assert!(!spells.is_empty(), "けんじゃは呪文を覚えている");
+        assert!(!spells.is_empty(), "テスト魔法使いは呪文を覚えている");
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
@@ -589,8 +603,8 @@ mod tests {
     #[test]
     fn confirm_single_target_spell_pushes_enemy_select_with_spell() {
         let app = test_app();
-        let spell_select = sage_spell_select(&app, 0);
-        let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
+        let spell_select = mage_spell_select(&app, 0);
+        let mut app = mage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
         let spell_id = learned_spells(&app, 1)[0];
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
@@ -624,11 +638,11 @@ mod tests {
         let app = test_app();
         assert!(
             learned_spells(&app, 1).len() >= 2,
-            "けんじゃは呪文を2つ以上覚えている"
+            "テスト魔法使いは呪文を2つ以上覚えている"
         );
-        let mut app = sage_app(vec![
+        let mut app = mage_app(vec![
             command_select(MAGIC_POSITION),
-            sage_spell_select(&app, 0),
+            mage_spell_select(&app, 0),
         ]);
 
         app.handle_input(Some(Input::Game(GameInput::Right)));
@@ -651,11 +665,11 @@ mod tests {
         let app = test_app();
         assert!(
             learned_spells(&app, 1).len() > SPELL_COLUMNS,
-            "けんじゃの呪文は2段目まである"
+            "テスト魔法使いの呪文は2段目まである"
         );
-        let mut app = sage_app(vec![
+        let mut app = mage_app(vec![
             command_select(MAGIC_POSITION),
-            sage_spell_select(&app, 0),
+            mage_spell_select(&app, 0),
         ]);
 
         // 下の段の同じ列へ動き、上で戻る
@@ -672,20 +686,20 @@ mod tests {
         let last = learned_spells(&base, 1)
             .len()
             .checked_sub(1)
-            .expect("けんじゃは呪文を覚えている");
+            .expect("テスト魔法使いは呪文を覚えている");
 
         // 1段目の上には何もないので、上には動かない
-        let mut app = sage_app(vec![
+        let mut app = mage_app(vec![
             command_select(MAGIC_POSITION),
-            sage_spell_select(&base, 0),
+            mage_spell_select(&base, 0),
         ]);
         app.handle_input(Some(Input::Game(GameInput::Up)));
         assert_eq!(spell_cursor(&app), 0);
 
         // 最後の呪文の下には何もないので、下には動かない
-        let mut app = sage_app(vec![
+        let mut app = mage_app(vec![
             command_select(MAGIC_POSITION),
-            sage_spell_select(&base, last),
+            mage_spell_select(&base, last),
         ]);
         app.handle_input(Some(Input::Game(GameInput::Down)));
         assert_eq!(spell_cursor(&app), last);
@@ -694,9 +708,9 @@ mod tests {
     #[test]
     fn confirm_spell_without_enough_mp_does_nothing() {
         let app = test_app();
-        let spell_select = sage_spell_select(&app, 0);
-        let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
-        // 一覧の先頭の呪文（ファイアボルト）の消費MPに1足りない
+        let spell_select = mage_spell_select(&app, 0);
+        let mut app = mage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
+        // 一覧の先頭の呪文（テスト単体攻撃）の消費MPに1足りない
         let spell_id = learned_spells(&app, 1)[0];
         let Some(Cost::Mp(cost)) = app.world.skill(spell_id).cost else {
             panic!("先頭の呪文は MP を消費する");
@@ -717,9 +731,9 @@ mod tests {
     #[test]
     fn cancel_in_enemy_select_after_spell_returns_to_spell_select() {
         let app = test_app();
-        let spell_select = sage_spell_select(&app, 0);
+        let spell_select = mage_spell_select(&app, 0);
         let spell_id = learned_spells(&app, 1)[0];
-        let mut app = sage_app(vec![
+        let mut app = mage_app(vec![
             command_select(MAGIC_POSITION),
             spell_select.clone(),
             CommandSelect::Enemy {
@@ -742,8 +756,8 @@ mod tests {
     #[test]
     fn cancel_in_spell_select_returns_to_command_select_keeping_cursor() {
         let app = test_app();
-        let spell_select = sage_spell_select(&app, 0);
-        let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select]);
+        let spell_select = mage_spell_select(&app, 0);
+        let mut app = mage_app(vec![command_select(MAGIC_POSITION), spell_select]);
 
         app.handle_input(Some(Input::Game(GameInput::Cancel)));
 
@@ -756,9 +770,9 @@ mod tests {
     #[test]
     fn confirm_spell_target_by_last_member_moves_to_display_message() {
         let app = test_app();
-        let spell_select = sage_spell_select(&app, 0);
+        let spell_select = mage_spell_select(&app, 0);
         let spell_id = learned_spells(&app, 1)[0];
-        let mut app = sage_app(vec![
+        let mut app = mage_app(vec![
             command_select(MAGIC_POSITION),
             spell_select,
             CommandSelect::Enemy {
@@ -769,7 +783,7 @@ mod tests {
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
-        // けんじゃは最後のメンバーなので、ターンの解決へ進む
+        // テスト魔法使いは最後のメンバーなので、ターンの解決へ進む
         assert!(matches!(
             app.battle_phase,
             BattlePhase::DisplayBattleMessage { .. }
@@ -778,7 +792,7 @@ mod tests {
 
     // --- 味方選択 ---
 
-    /// index 番目のメンバーが覚えている、味方ひとりを対象にする呪文（キュアウーンズ）の、一覧での位置と ID
+    /// index 番目のメンバーが覚えている、味方ひとりを対象にする呪文の、一覧での位置と ID
     fn single_ally_spell(app: &App, index: usize) -> (usize, SkillId) {
         learned_spells(app, index)
             .into_iter()
@@ -807,8 +821,8 @@ mod tests {
     fn confirm_single_ally_spell_pushes_member_select_with_spell() {
         let app = test_app();
         let (spell_position, skill_id) = single_ally_spell(&app, 1);
-        let spell_select = sage_spell_select(&app, spell_position);
-        let mut app = sage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
+        let spell_select = mage_spell_select(&app, spell_position);
+        let mut app = mage_app(vec![command_select(MAGIC_POSITION), spell_select.clone()]);
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
@@ -832,7 +846,7 @@ mod tests {
         let base = test_app();
         let last = base.world.state.party_members.len() - 1;
         assert!(last >= 1, "味方は2人以上いる");
-        let mut app = sage_app(member_select(&base, 1, 0));
+        let mut app = mage_app(member_select(&base, 1, 0));
 
         // 先頭より上には動かない
         app.handle_input(Some(Input::Game(GameInput::Up)));
@@ -851,7 +865,7 @@ mod tests {
 
     #[test]
     fn confirm_in_member_select_pushes_action_with_selected_member() {
-        // 1人目（ゆうしゃ）が、キュアウーンズの対象に2人目（けんじゃ）を選ぶ
+        // 1人目（テスト戦士）が、回復呪文の対象に2人目（テスト魔法使い）を選ぶ
         let app = test_app();
         let (_, skill_id) = single_ally_spell(&app, 0);
         let first = member_id(&app, 0);
@@ -877,7 +891,7 @@ mod tests {
     fn cancel_in_member_select_returns_to_spell_select() {
         let app = test_app();
         let stack = member_select(&app, 1, 1);
-        let mut app = sage_app(stack.clone());
+        let mut app = mage_app(stack.clone());
 
         app.handle_input(Some(Input::Game(GameInput::Cancel)));
 
@@ -890,11 +904,11 @@ mod tests {
     #[test]
     fn confirm_in_member_select_by_last_member_moves_to_display_message() {
         let app = test_app();
-        let mut app = sage_app(member_select(&app, 1, 0));
+        let mut app = mage_app(member_select(&app, 1, 0));
 
         app.handle_input(Some(Input::Game(GameInput::Confirm)));
 
-        // けんじゃは最後のメンバーなので、回復を含むターンの解決へ進む
+        // テスト魔法使いは最後のメンバーなので、回復を含むターンの解決へ進む
         assert!(matches!(
             app.battle_phase,
             BattlePhase::DisplayBattleMessage { .. }
@@ -1254,7 +1268,7 @@ mod tests {
         let (mut app, base) = display_message_app(
             vec![
                 BattleEvent::Message {
-                    text: "ゆうしゃのこうげき！".to_string(),
+                    text: "テスト戦士のテストこうげき！".to_string(),
                 },
                 BattleEvent::Effect {
                     effect: MessageEffect::Damage {
@@ -1263,7 +1277,7 @@ mod tests {
                     },
                 },
                 BattleEvent::Message {
-                    text: "スライムＡに5のダメージを与えた！".to_string(),
+                    text: "テスト敵Ａに5のダメージを与えた！".to_string(),
                 },
             ],
             vec![],
@@ -1273,7 +1287,7 @@ mod tests {
         // 1行目が出た時点では、まだ HP は変わらない
         let first_shown_at = base + INITIAL_MESSAGE_INTERVAL + ONE_MS;
         app.update(first_shown_at);
-        assert_eq!(shown(&app).0, vec!["ゆうしゃのこうげき！"]);
+        assert_eq!(shown(&app).0, vec!["テスト戦士のテストこうげき！"]);
         assert_eq!(app.world.state.hp(first_enemy()).current, full_hp);
 
         // 効果は待ち時間なしで、次の更新で反映される（ダメージの行はまだ出ない）
@@ -1337,7 +1351,7 @@ mod tests {
         assert!(shown(&app).1);
     }
 
-    /// 先頭の敵（`App::default` と同じデータの1体目）
+    /// 先頭の敵（`test_app` と同じデータの1体目）
     fn first_enemy() -> GameUnit {
         test_app()
             .world

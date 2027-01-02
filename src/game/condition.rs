@@ -157,26 +157,29 @@ impl ConditionModifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::test_data::{
+        TEST_GUARD_CONDITION_ID, TEST_REDUCTION_CONDITION_ID, test_conditions,
+    };
 
     fn condition(id: ConditionId) -> Condition {
-        create_conditions()
+        test_conditions()
             .into_iter()
             .find(|c| c.id == id)
             .expect("マスターに登録した状態を指定している")
     }
 
     #[test]
-    fn expired_message_replaces_actor_name() {
+    fn expired_message_replaces_actor_and_condition_name() {
         assert_eq!(
-            condition(BLESSED_ARMOR_CONDITION_ID).format_expired_message("ゆうしゃ"),
-            Some("ゆうしゃのぼうぐからしゅくふくのひかりがきえた！".to_string())
+            condition(TEST_REDUCTION_CONDITION_ID).format_expired_message("テスト戦士"),
+            Some("テスト戦士のテスト軽減がきれた！".to_string())
         );
     }
 
     #[test]
     fn expired_message_is_none_without_format() {
         assert_eq!(
-            condition(GUARD_CONDITION_ID).format_expired_message("ゆうしゃ"),
+            condition(TEST_GUARD_CONDITION_ID).format_expired_message("テスト戦士"),
             None
         );
     }

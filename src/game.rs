@@ -9,5 +9,7 @@ pub(crate) mod enemies;
 pub(crate) mod party;
 pub(crate) mod skill;
 pub(crate) mod status;
+#[cfg(test)]
+pub(crate) mod test_data;
 mod weapon;
 pub(crate) mod world;
