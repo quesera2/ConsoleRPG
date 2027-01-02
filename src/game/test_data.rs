@@ -7,8 +7,8 @@ use crate::game::dice::D6;
 use crate::game::enemies::{Enemy, EnemyGroup, EnemyGroupId, EnemyId, EnemyType};
 use crate::game::party::{PartyData, PartyMemberId};
 use crate::game::skill::{
-    ActionTiming, AttackMethod, AttackType, Check, Cost, DamageKind, EffectKind, EffectTrigger,
-    GUARD_SKILL_ID, NORMAL_ATTACK_SKILL_ID, Power, ResistEffect, Skill, SkillEffect, SkillId,
+    AttackMethod, AttackType, Check, Cost, DamageKind, EffectKind, EffectTrigger, GUARD_SKILL_ID,
+    NORMAL_ATTACK_SKILL_ID, Power, ResistEffect, Skill, SkillActivation, SkillEffect, SkillId,
     TargetScope,
 };
 use crate::game::status::{Pool, Status, Vitals};
@@ -108,6 +108,10 @@ pub(crate) const TEST_HEAL_AND_REDUCTION_SPELL_ID: SkillId = SkillId(107);
 pub(crate) const TEST_ATTACK_AND_CONDITION_SKILL_ID: SkillId = SkillId(108);
 /// 敵ひとりに [`TEST_REDUCTION_CONDITION_ID`] をかける呪文（抵抗：短縮 2ターン、MP 5）
 pub(crate) const TEST_SHORTEN_SPELL_ID: SkillId = SkillId(109);
+/// ターンの最初に味方ひとりを回復し、自分の番は回ってこない呪文（5 + 1d6、MP 5）
+pub(crate) const TEST_QUICK_HEAL_SPELL_ID: SkillId = SkillId(110);
+/// ターンの最初に宣言なしで [`TEST_REDUCTION_CONDITION_ID`] をかけ、自分の番に回復する技（MP 5）
+pub(crate) const TEST_TWO_ACTIVATIONS_SKILL_ID: SkillId = SkillId(111);
 
 fn test_skills() -> Vec<Skill> {
     let attack_spell_effect = always(
@@ -144,9 +148,11 @@ fn test_skills() -> Vec<Skill> {
             description: String::new(),
             cost: None,
             target: TargetScope::SingleOpponent,
-            main_effects: vec![always(Some(Check::AttackRoll), EffectKind::AttackMethod)],
-            message_format: "{actor_name}のテストこうげき！".to_string(),
-            action_timing: ActionTiming::Main,
+            setup: None,
+            main: Some(SkillActivation {
+                message_format: Some("{actor_name}のテストこうげき！".to_string()),
+                effects: vec![always(Some(Check::AttackRoll), EffectKind::AttackMethod)],
+            }),
         },
         Skill {
             id: GUARD_SKILL_ID,
@@ -154,9 +160,41 @@ fn test_skills() -> Vec<Skill> {
             description: String::new(),
             cost: None,
             target: TargetScope::Myself,
-            main_effects: vec![condition_effect(TEST_GUARD_CONDITION_ID)],
-            message_format: "{actor_name}はテストぼうぎょをした！".to_string(),
-            action_timing: ActionTiming::Setup,
+            setup: Some(SkillActivation {
+                message_format: None,
+                effects: vec![condition_effect(TEST_GUARD_CONDITION_ID)],
+            }),
+            main: Some(SkillActivation {
+                message_format: Some("{actor_name}はテストぼうぎょをした！".to_string()),
+                effects: vec![],
+            }),
+        },
+        Skill {
+            id: TEST_QUICK_HEAL_SPELL_ID,
+            name: "テスト即時回復".to_string(),
+            description: String::new(),
+            cost: Some(Cost::Mp(5)),
+            target: TargetScope::SingleAlly,
+            setup: Some(SkillActivation {
+                message_format: Some("{actor_name}は{skill_name}をとなえた！".to_string()),
+                effects: vec![heal_effect],
+            }),
+            main: None,
+        },
+        Skill {
+            id: TEST_TWO_ACTIVATIONS_SKILL_ID,
+            name: "テスト二段階".to_string(),
+            description: String::new(),
+            cost: Some(Cost::Mp(5)),
+            target: TargetScope::SingleAlly,
+            setup: Some(SkillActivation {
+                message_format: None,
+                effects: vec![condition_effect(TEST_REDUCTION_CONDITION_ID)],
+            }),
+            main: Some(SkillActivation {
+                message_format: Some("{actor_name}の{skill_name}！".to_string()),
+                effects: vec![heal_effect],
+            }),
         },
         test_spell(
             TEST_ATTACK_SPELL_ID,
@@ -257,7 +295,7 @@ fn test_spell(
     name: &str,
     mp: u32,
     target: TargetScope,
-    main_effects: Vec<SkillEffect>,
+    effects: Vec<SkillEffect>,
 ) -> Skill {
     Skill {
         id,
@@ -265,9 +303,11 @@ fn test_spell(
         description: String::new(),
         cost: Some(Cost::Mp(mp)),
         target,
-        main_effects,
-        message_format: "{actor_name}は{skill_name}をとなえた！".to_string(),
-        action_timing: ActionTiming::Main,
+        setup: None,
+        main: Some(SkillActivation {
+            message_format: Some("{actor_name}は{skill_name}をとなえた！".to_string()),
+            effects,
+        }),
     }
 }
 

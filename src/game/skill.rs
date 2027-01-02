@@ -31,13 +31,15 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "そうびした　ぶきで\nこうげきする".to_string(),
             cost: None,
             target: TargetScope::SingleOpponent,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: Some(AttackRoll),
-                kind: EffectKind::AttackMethod,
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}のこうげき！"),
-            action_timing: ActionTiming::Main,
+            setup: None,
+            main: Some(SkillActivation {
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: Some(AttackRoll),
+                    kind: EffectKind::AttackMethod,
+                }],
+                message_format: Some(format!("{FORMAT_ACTOR_NAME}のこうげき！")),
+            }),
         },
         Skill {
             id: GUARD_SKILL_ID,
@@ -45,15 +47,20 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みをまもって\nダメージを\nけいげんする".to_string(),
             cost: None,
             target: TargetScope::Myself,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: None,
-                kind: EffectKind::Condition {
-                    condition_id: GUARD_CONDITION_ID,
-                },
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}はみをまもっている！"),
-            action_timing: ActionTiming::Setup,
+            setup: Some(SkillActivation {
+                message_format: None,
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: None,
+                    kind: EffectKind::Condition {
+                        condition_id: GUARD_CONDITION_ID,
+                    },
+                }],
+            }),
+            main: Some(SkillActivation {
+                message_format: Some(format!("{FORMAT_ACTOR_NAME}はみをまもっている！")),
+                effects: vec![],
+            }),
         },
         Skill {
             id: FIRE_BOLT_SKILL_ID,
@@ -61,23 +68,27 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "てき１たいに\nひのやをとばし\nこうげきする".to_string(),
             cost: Some(Cost::Mp(4)),
             target: TargetScope::SingleOpponent,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: Some(Check::SavingThrow {
-                    on_resist: ResistEffect::Halve,
-                }),
-                kind: EffectKind::Damage {
-                    attack_type: AttackType::Magic,
-                    power: Power {
-                        flat: 0,
-                        dice: D6,
-                        count: 2,
-                        element: Some(DamageKind::Fire),
+            setup: None,
+            main: Some(SkillActivation {
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: Some(Check::SavingThrow {
+                        on_resist: ResistEffect::Halve,
+                    }),
+                    kind: EffectKind::Damage {
+                        attack_type: AttackType::Magic,
+                        power: Power {
+                            flat: 0,
+                            dice: D6,
+                            count: 2,
+                            element: Some(DamageKind::Fire),
+                        },
                     },
-                },
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            action_timing: ActionTiming::Main,
+                }],
+                message_format: Some(format!(
+                    "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
+                )),
+            }),
         },
         Skill {
             id: THUNDER_WAVE_SKILL_ID,
@@ -85,23 +96,27 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "てきグループを\nしびれさせて\nこうげきする".to_string(),
             cost: Some(Cost::Mp(11)),
             target: TargetScope::OpponentGroup,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: Some(Check::SavingThrow {
-                    on_resist: ResistEffect::Halve,
-                }),
-                kind: EffectKind::Damage {
-                    attack_type: AttackType::Magic,
-                    power: Power {
-                        flat: 0,
-                        dice: D6,
-                        count: 2,
-                        element: Some(DamageKind::Lightning),
+            setup: None,
+            main: Some(SkillActivation {
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: Some(Check::SavingThrow {
+                        on_resist: ResistEffect::Halve,
+                    }),
+                    kind: EffectKind::Damage {
+                        attack_type: AttackType::Magic,
+                        power: Power {
+                            flat: 0,
+                            dice: D6,
+                            count: 2,
+                            element: Some(DamageKind::Lightning),
+                        },
                     },
-                },
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            action_timing: ActionTiming::Main,
+                }],
+                message_format: Some(format!(
+                    "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
+                )),
+            }),
         },
         Skill {
             id: CURE_WOUNDS_SKILL_ID,
@@ -109,20 +124,24 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みかたひとりの\nきずを　すこし\nちりょうする".to_string(),
             cost: Some(Cost::Mp(8)),
             target: TargetScope::SingleAlly,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: None,
-                kind: EffectKind::Heal {
-                    power: Power {
-                        flat: 5,
-                        dice: D6,
-                        count: 1,
-                        element: Some(DamageKind::Holy),
+            setup: None,
+            main: Some(SkillActivation {
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: None,
+                    kind: EffectKind::Heal {
+                        power: Power {
+                            flat: 5,
+                            dice: D6,
+                            count: 1,
+                            element: Some(DamageKind::Holy),
+                        },
                     },
-                },
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            action_timing: ActionTiming::Main,
+                }],
+                message_format: Some(format!(
+                    "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
+                )),
+            }),
         },
         Skill {
             id: BLESSED_ARMOR_SKILL_ID,
@@ -130,15 +149,19 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みかたひとりの\nぼうぐを\nきょうかする".to_string(),
             cost: Some(Cost::Mp(4)),
             target: TargetScope::SingleAlly,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: None,
-                kind: EffectKind::Condition {
-                    condition_id: BLESSED_ARMOR_CONDITION_ID,
-                },
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            action_timing: ActionTiming::Main,
+            setup: None,
+            main: Some(SkillActivation {
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: None,
+                    kind: EffectKind::Condition {
+                        condition_id: BLESSED_ARMOR_CONDITION_ID,
+                    },
+                }],
+                message_format: Some(format!(
+                    "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
+                )),
+            }),
         },
         Skill {
             id: HOLY_WEAPON_SKILL_ID,
@@ -146,15 +169,19 @@ pub(crate) fn create_skills() -> Vec<Skill> {
             description: "みかたすべての\nぶきを\nきょうかする".to_string(),
             cost: Some(Cost::Mp(9)),
             target: TargetScope::AllAllies,
-            main_effects: vec![SkillEffect {
-                trigger: EffectTrigger::Always,
-                check: None,
-                kind: EffectKind::Condition {
-                    condition_id: HOLY_WEAPON_CONDITION_ID,
-                },
-            }],
-            message_format: format!("{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"),
-            action_timing: ActionTiming::Main,
+            setup: None,
+            main: Some(SkillActivation {
+                effects: vec![SkillEffect {
+                    trigger: EffectTrigger::Always,
+                    check: None,
+                    kind: EffectKind::Condition {
+                        condition_id: HOLY_WEAPON_CONDITION_ID,
+                    },
+                }],
+                message_format: Some(format!(
+                    "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
+                )),
+            }),
         },
     ]
 }
@@ -294,17 +321,29 @@ pub(super) enum DamageKind {
     Holy,
 }
 
-/// スキル実行タイミング
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub(super) enum ActionTiming {
-    /// セットアッププロセス
-    Setup,
-    /// メインプロセス
-    Main,
-    /// クリンナッププロセス
-    Cleanup,
+/// スキルがプロセスごとに行う効果
+///
+/// スキルのコストはメッセージを表示するときに支払うため、
+/// [`Self::message_format`] はひとつのスキルにつき1つだけ記述すること
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct SkillActivation {
+    /// 行動宣言で表示するメッセージ、`None` の場合は何も表示しない
+    pub(super) message_format: Option<String>,
+    /// 発動する効果（空の場合は何もしない）
+    pub(super) effects: Vec<SkillEffect>,
 }
 
+impl SkillActivation {
+    pub(super) fn format_message(&self, skill_name: &str, actor_name: &str) -> Option<String> {
+        self.message_format.as_deref().map(|format| {
+            format
+                .replace(FORMAT_ACTOR_NAME, actor_name)
+                .replace(FORMAT_SKILL_NAME, skill_name)
+        })
+    }
+}
+
+/// スキル定義
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Skill {
     pub(crate) id: SkillId,
@@ -312,44 +351,31 @@ pub(crate) struct Skill {
     pub(crate) description: String,
     pub(crate) cost: Option<Cost>,
     pub(crate) target: TargetScope,
-    pub(super) main_effects: Vec<SkillEffect>,
-    pub(super) message_format: String,
-    pub(super) action_timing: ActionTiming,
-}
-
-impl Skill {
-    pub(super) fn format_skill_message(&self, actor_name: &str) -> String {
-        self.message_format
-            .replace(FORMAT_ACTOR_NAME, actor_name)
-            .replace(FORMAT_SKILL_NAME, self.name.as_str())
-    }
+    /// セットアッププロセスで実行する効果
+    pub(super) setup: Option<SkillActivation>,
+    /// メインプロセスで実行する効果
+    pub(super) main: Option<SkillActivation>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 書式だけを指定したスキル
-    fn skill_with_format(message_format: String) -> Skill {
-        Skill {
-            id: SkillId(99),
-            name: "テストのじゅもん".to_string(),
-            description: String::new(),
-            cost: None,
-            target: TargetScope::SingleOpponent,
-            main_effects: vec![],
-            message_format,
-            action_timing: ActionTiming::Main,
-        }
+    /// 「テストのじゅもん」という名前のスキルで、`message_format` に名前を入れた結果
+    fn format_message(message_format: &str, actor_name: &str) -> String {
+        let activation = SkillActivation {
+            message_format: Some(message_format.to_string()),
+            effects: vec![],
+        };
+        activation
+            .format_message("テストのじゅもん", actor_name)
+            .expect("書式を指定している")
     }
 
     #[test]
     fn format_replaces_every_placeholder() {
-        let skill = skill_with_format(format!(
-            "{FORMAT_ACTOR_NAME}は{FORMAT_SKILL_NAME}をとなえた！"
-        ));
         assert_eq!(
-            skill.format_skill_message("けんじゃ"),
+            format_message("{actor_name}は{skill_name}をとなえた！", "けんじゃ"),
             "けんじゃはテストのじゅもんをとなえた！"
         );
     }
@@ -357,9 +383,8 @@ mod tests {
     #[test]
     fn format_keeps_text_without_placeholder() {
         // 置き換える印がない書式は、そのまま返る
-        let skill = skill_with_format("しかしなにもおこらなかった！".to_string());
         assert_eq!(
-            skill.format_skill_message("ゆうしゃ"),
+            format_message("しかしなにもおこらなかった！", "ゆうしゃ"),
             "しかしなにもおこらなかった！"
         );
     }
@@ -381,9 +406,8 @@ mod tests {
 
     #[test]
     fn format_replaces_same_placeholder_twice() {
-        let skill = skill_with_format(format!("{FORMAT_ACTOR_NAME}！{FORMAT_ACTOR_NAME}！"));
         assert_eq!(
-            skill.format_skill_message("ゆうしゃ"),
+            format_message("{actor_name}！{actor_name}！", "ゆうしゃ"),
             "ゆうしゃ！ゆうしゃ！"
         );
     }

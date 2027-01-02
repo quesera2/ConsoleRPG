@@ -44,7 +44,7 @@ pub(crate) fn resolve_turn(
     let mut resolver = TurnResolver::new(world.clone(), rng);
 
     // セットアッププロセス
-    resolver.setup_process(party_game_actions);
+    let party_main_actions = resolver.setup_process(party_game_actions);
 
     //TODO: 敵の行動を決定する、いまはたたかうだけ
     let enemies_actions: Vec<GameAction> = world
@@ -59,9 +59,8 @@ pub(crate) fn resolve_turn(
 
     // イニシアチブプロセス
     let actions: Vec<GameAction> = resolver.initiative_process(
-        party_game_actions
-            .iter()
-            .copied()
+        party_main_actions
+            .into_iter()
             .chain(enemies_actions)
             .collect(),
     );
@@ -117,10 +116,11 @@ pub(crate) fn check_battle_result(world: &World) -> Option<BattleResult> {
 mod tests {
     use super::*;
     use crate::game::condition::ActiveCondition;
-    use crate::game::skill::GUARD_SKILL_ID;
+    use crate::game::skill::{Cost, GUARD_SKILL_ID};
     use crate::game::test_data::{
         TEST_ATTACK_SPELL_ID, TEST_FIGHTER_ID, TEST_GUARD_CONDITION_ID, TEST_MAGE_ID,
-        TEST_REDUCTION_CONDITION_ID, test_world,
+        TEST_QUICK_HEAL_SPELL_ID, TEST_REDUCTION_CONDITION_ID, TEST_TWO_ACTIVATIONS_SKILL_ID,
+        test_world,
     };
     use rand::SeedableRng;
 
@@ -356,24 +356,144 @@ mod tests {
     }
 
     #[test]
-    fn guard_is_resolved_in_setup_before_any_action() {
-        // ぼうぎょは、メッセージも効果もターンの最初に出る
-        let events = resolve_guard_turn(0);
+    fn guard_works_from_turn_start_and_shows_message_on_own_turn() {
+        let mut attacked_first_count = 0;
+        for seed in 0..20 {
+            let events = resolve_guard_turn(seed);
 
-        assert_eq!(
-            texts(&events)[..2],
-            [
-                "テスト戦士はテストぼうぎょをした！",
-                "テスト魔法使いはテストぼうぎょをした！"
-            ]
-        );
-        assert_eq!(
-            effects(&events)[..2],
-            [
-                guard_update(TEST_FIGHTER_ID, 1),
-                guard_update(TEST_MAGE_ID, 1)
-            ]
-        );
+            // 防御状態は、誰の番よりも先に全員に付く
+            assert_eq!(
+                effects(&events)[..2],
+                [
+                    guard_update(TEST_FIGHTER_ID, 1),
+                    guard_update(TEST_MAGE_ID, 1)
+                ],
+                "seed={seed}"
+            );
+
+            // メッセージは行動順に出るので、敵のほうが先に動くこともある
+            if texts(&events)[0].starts_with("テスト敵") {
+                attacked_first_count += 1;
+            }
+
+            // 先に攻撃されても防げている：1d6 + 5 の半分で最大 5、クリティカルは 2d6 + 5 の半分で最大 8
+            let mut max_damage = 5;
+            for event in &events {
+                match event {
+                    BattleEvent::Message { text } if text == "クリティカルヒット！" => {
+                        max_damage = 8;
+                    }
+                    BattleEvent::Effect {
+                        effect: MessageEffect::Damage { amount, .. },
+                    } => {
+                        assert!(*amount <= max_damage, "seed={seed}: {amount}");
+                        max_damage = 5;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(attacked_first_count > 0);
+    }
+
+    // --- ターンの最初に発動するスキル ---
+
+    /// テスト魔法使いだけが、テスト戦士に `skill_id` を使うターンを解決する
+    fn resolve_mage_turn(world: &World, skill_id: SkillId, seed: u64) -> VecDeque<BattleEvent> {
+        let action = GameAction {
+            actor: TEST_MAGE_ID.into(),
+            skill_id,
+            selection: Selection::PartyMember(TEST_FIGHTER_ID),
+        };
+        resolve_turn(world, &[action], &mut StdRng::seed_from_u64(seed))
+    }
+
+    /// テスト魔法使いの MP がなくなっている World
+    fn world_without_mp() -> World {
+        let mut world = test_world();
+        world.state.apply(MessageEffect::PayCost {
+            unit: TEST_MAGE_ID.into(),
+            cost: Cost::Mp(50),
+        });
+        world
+    }
+
+    /// テスト魔法使いが主語のメッセージと、コスト不足のメッセージ
+    fn mage_texts(events: &VecDeque<BattleEvent>) -> Vec<&str> {
+        texts(events)
+            .into_iter()
+            .filter(|t| {
+                ["テスト即時回復", "テスト二段階", "ＭＰがたりない"]
+                    .iter()
+                    .any(|word| t.contains(word))
+            })
+            .collect()
+    }
+
+    fn count_effects(
+        events: &VecDeque<BattleEvent>,
+        predicate: impl Fn(&MessageEffect) -> bool,
+    ) -> usize {
+        effects(events).iter().filter(|e| predicate(e)).count()
+    }
+
+    #[test]
+    fn setup_only_skill_is_cast_first_and_skips_own_turn() {
+        for seed in 0..20 {
+            let events = resolve_mage_turn(&test_world(), TEST_QUICK_HEAL_SPELL_ID, seed);
+
+            // 誰よりも先に唱えて回復し、自分の番は回ってこない
+            let message = "テスト魔法使いはテスト即時回復をとなえた！";
+            assert_eq!(texts(&events)[0], message, "seed={seed}");
+            assert!(matches!(
+                effects(&events)[..2],
+                [MessageEffect::PayCost { .. }, MessageEffect::Heal { .. }]
+            ));
+            assert_eq!(mage_texts(&events), vec![message], "seed={seed}");
+        }
+    }
+
+    #[test]
+    fn cost_is_paid_when_message_is_shown() {
+        for seed in 0..20 {
+            let events = resolve_mage_turn(&test_world(), TEST_TWO_ACTIVATIONS_SKILL_ID, seed);
+
+            // ターンの最初の効果はメッセージがないので、支払わずに発動する
+            assert!(
+                matches!(effects(&events)[0], MessageEffect::UpdateCondition { .. }),
+                "seed={seed}"
+            );
+            // 支払うのは、自分の番にメッセージを出すときの1回だけ
+            let pay_count = count_effects(&events, |e| matches!(e, MessageEffect::PayCost { .. }));
+            assert_eq!(pay_count, 1, "seed={seed}");
+            assert_eq!(
+                mage_texts(&events),
+                vec!["テスト魔法使いのテスト二段階！"],
+                "seed={seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn activation_fails_after_message_when_cost_is_short() {
+        // ターンの最初に支払うスキルでも、自分の番に支払うスキルでも同じ
+        let cases = [
+            (
+                TEST_QUICK_HEAL_SPELL_ID,
+                "テスト魔法使いはテスト即時回復をとなえた！",
+            ),
+            (
+                TEST_TWO_ACTIVATIONS_SKILL_ID,
+                "テスト魔法使いのテスト二段階！",
+            ),
+        ];
+        for (skill_id, message) in cases {
+            let events = resolve_mage_turn(&world_without_mp(), skill_id, 0);
+
+            assert_eq!(mage_texts(&events), vec![message, "しかしＭＰがたりない。"]);
+            let heal_count = count_effects(&events, |e| matches!(e, MessageEffect::Heal { .. }));
+            assert_eq!(heal_count, 0, "{message}");
+        }
     }
 
     #[test]

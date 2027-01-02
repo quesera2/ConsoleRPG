@@ -4,7 +4,7 @@ use crate::game::condition::{ActiveCondition, ConditionId};
 use crate::game::enemies::{EnemyGroupId, EnemyId};
 use crate::game::party::{PartyMember, PartyMemberId};
 use crate::game::skill::{
-    ActionTiming, AttackType, Cost, EffectKind, EffectTrigger, Power, ResistEffect, SkillEffect,
+    AttackType, Cost, EffectKind, EffectTrigger, Power, ResistEffect, SkillActivation, SkillEffect,
     TargetScope,
 };
 use crate::game::status::Status;
@@ -49,20 +49,25 @@ impl<'a> TurnResolver<'a> {
     }
 
     /// セットアッププロセス
-    ///
-    /// ターンの最初に実行するスキル（ぼうぎょなど）の行動を実行する
-    pub(super) fn setup_process(&mut self, player_game_actions: &[GameAction]) {
-        for action in player_game_actions {
-            if self.action_timing(*action) != ActionTiming::Setup {
-                continue;
+    #[must_use]
+    pub(super) fn setup_process(&mut self, game_actions: &[GameAction]) -> Vec<GameAction> {
+        let mut main_actions = vec![];
+        for action in game_actions {
+            let skill = self.world.master.skill(action.skill_id);
+            let has_main = skill.main.is_some();
+
+            if let Some(activation) = skill.setup.clone() {
+                if self.has_events() {
+                    self.push_clear_all_event();
+                }
+                self.activate(*action, &activation);
             }
 
-            if self.has_events() {
-                self.push_clear_all_event();
+            if has_main {
+                main_actions.push(*action);
             }
-
-            self.resolve_action(*action);
         }
+        main_actions
     }
 
     /// イニシアチブプロセス
@@ -78,10 +83,8 @@ impl<'a> TurnResolver<'a> {
     /// メインプロセス
     pub(super) fn main_process(&mut self, game_actions: &[GameAction]) {
         for action in game_actions {
-            // ほかのタイミングで実行する行動と、倒れたキャラの行動は飛ばす
-            if self.action_timing(*action) != ActionTiming::Main
-                || self.world.state.is_dead(action.actor)
-            {
+            // 倒れたキャラの行動は飛ばす
+            if self.world.state.is_dead(action.actor) {
                 continue;
             }
 
@@ -123,10 +126,6 @@ impl<'a> TurnResolver<'a> {
         !self.battle_event_queue.is_empty()
     }
 
-    fn action_timing(&self, action: GameAction) -> ActionTiming {
-        self.world.master.skill(action.skill_id).action_timing
-    }
-
     fn push_message_event(&mut self, message: String) {
         self.battle_event_queue
             .push_back(BattleEvent::message(message));
@@ -156,26 +155,56 @@ impl<'a> TurnResolver<'a> {
         check_battle_result(&self.world).is_some()
     }
 
-    /// 1行目のメッセージを出してから、効果を実行する
+    /// 自分の番の行動（スキルの `main`）を実行する
     fn resolve_action(&mut self, action: GameAction) {
-        self.declare_action(action);
-        if self.pay_cost(action) {
-            self.perform_action(action);
+        let skill = self.world.master.skill(action.skill_id);
+        if let Some(activation) = skill.main.clone() {
+            self.activate(action, &activation);
         }
     }
 
-    /// 1行目のメッセージ（「〇〇は△△をとなえた！」など）を積む
-    fn declare_action(&mut self, action: GameAction) {
-        let skill = self.world.master.skill(action.skill_id);
-        let message = skill.format_skill_message(&self.world.name(action.actor));
-        self.push_message_event(message);
+    /// 宣言してから効果を発動する。コストが足りなければ発動しない
+    fn activate(&mut self, action: GameAction, activation: &SkillActivation) {
+        if self.declare_activation(action, activation) {
+            self.perform_action(action, &activation.effects);
+        }
     }
 
-    /// 対象を決めて効果を実行する
-    fn perform_action(&mut self, action: GameAction) {
+    /// 行動宣言メッセージを積む
+    ///
+    /// [`SkillActivation`] にメッセージがない場合はコスト支払いをしない
+    /// また、コストが足りず発動できない場合はメッセージを積み、`false` を返す
+    #[must_use]
+    fn declare_activation(&mut self, action: GameAction, activation: &SkillActivation) -> bool {
         let skill = self.world.master.skill(action.skill_id);
-        let effects = skill.main_effects.clone();
-        let scope = skill.target;
+        let cost = skill.cost;
+        let actor_name = self.world.name(action.actor);
+        let Some(message) = activation.format_message(&skill.name, &actor_name) else {
+            return true;
+        };
+        self.push_message_event(message);
+
+        let Some(cost) = cost else {
+            return true;
+        };
+        if !self.world.can_use_skill(action.actor, action.skill_id) {
+            let cost_string = match cost {
+                Cost::Mp(_) => "ＭＰ",
+                Cost::Hp(_) => "ＨＰ",
+            };
+            self.push_message_event(format!("しかし{cost_string}がたりない。"));
+            return false;
+        }
+        self.push_effect_event(MessageEffect::PayCost {
+            unit: action.actor,
+            cost,
+        });
+        true
+    }
+
+    /// 対象を決めて `effects` を発動する
+    fn perform_action(&mut self, action: GameAction, effects: &[SkillEffect]) {
+        let scope = self.world.master.skill(action.skill_id).target;
 
         // ターゲットを決める
         let target_units = self.find_targets(action);
@@ -186,7 +215,7 @@ impl<'a> TurnResolver<'a> {
                 self.push_clear_details_event();
             }
 
-            self.perform_effects(&effects, action.actor, target_unit);
+            self.perform_effects(effects, action.actor, target_unit);
         }
     }
 
@@ -259,31 +288,6 @@ impl<'a> TurnResolver<'a> {
         match check_result {
             CheckResult::Miss | CheckResult::Resist { .. } => false,
             CheckResult::Hit | CheckResult::CriticalHit => true,
-        }
-    }
-
-    /// スキルのコストを支払う
-    ///
-    /// 足りない場合はメッセージを積んで false を返す
-    #[must_use]
-    fn pay_cost(&mut self, action: GameAction) -> bool {
-        let skill = self.world.master.skill(action.skill_id);
-        let Some(cost) = skill.cost else {
-            return true;
-        };
-        if self.world.can_use_skill(action.actor, action.skill_id) {
-            self.push_effect_event(MessageEffect::PayCost {
-                unit: action.actor,
-                cost,
-            });
-            true
-        } else {
-            let cost_string = match cost {
-                Cost::Mp(_) => "ＭＰ",
-                Cost::Hp(_) => "ＨＰ",
-            };
-            self.push_message_event(format!("しかし{cost_string}がたりない。"));
-            false
         }
     }
 
